@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>スキル・コイン認識</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body><main>
+  <header>
+    <a href="./index.html">← トップ</a> ／ <a href="./planner.html">素材管理・育成計画</a>
+    <h1>通常スキルの数字認識</h1>
+    <p id="skillModeHelp">通常3枠、アペンド5枠、表示されているコイン数を切り出します。候補はプレビューと照合して確認します。</p>
+  </header>
+  <section>
+    <h2>スクリーンショット</h2>
+    <label>画面の種類<select id="skillMode" disabled><option value="normal">通常スキル</option><option value="append">アペンドスキル・コイン</option><option value="exchange">アペンドスキル切り替え</option></select></label>
+    <div id="skillFormatRow"><label>数字の並び<select id="skillFormat" disabled><option value="slash">右寄せ・斜線区切り（実画面）</option><option value="boxes">等分枠（従来形式）</option></select></label></div>
+    <label>スクリーンショット（横長 1536:707 近傍、同じ画面を撮影順に最大12枚）
+      <input id="skillImage" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+    </label>
+    <button id="extractSkills" disabled>画像を読み込む</button>
+    <label>確認する画像<select id="skillCapture" disabled></select></label>
+    <div class="buttons"><button id="skillMoveEarlier" disabled>撮影順を1つ前へ</button><button id="skillMoveLater" disabled>撮影順を1つ後ろへ</button></div>
+    <p id="skillStatus" role="status"></p>
+  </section>
+  <section id="skillNumbers">
+    <h2>数字テンプレート</h2>
+    <p>右寄せ表示は、同じカードの全枠を確認してからテンプレートに追加します。確認済みの表示が2種類以上あれば候補を出せます。未登録レベルの正答は保証されません。「−」は「未解放」を選びます。等分枠では Lv.1～10 のテンプレートが必要です。</p>
+    <label>選択した画面のテンプレートJSON
+      <input id="skillTemplateFile" type="file" accept=".json,application/json">
+    </label>
+    <div class="buttons">
+      <button id="trainSkills" disabled>確認済みの枠をテンプレートに追加</button>
+      <button id="saveSkillTemplates" disabled>テンプレートをJSON出力</button>
+      <button id="suggestSkills" disabled>認識候補を計算</button>
+    </div>
+    <p id="skillTemplateStatus" role="status"></p>
+    <div id="coinTools" hidden>
+      <h3>コインの数字テンプレート</h3>
+      <p>「所持」が表示される画像だけで学習します。右寄せ表示で先頭の桁が曖昧な場合は候補を表示しません。1桁の値は画像で確認して入力してください。</p>
+      <label>コイン用テンプレートJSON<input id="coinTemplateFile" type="file" accept=".json,application/json"></label>
+      <div class="buttons">
+        <button id="trainCoins">確認済みのコイン数をテンプレートに追加</button>
+        <button id="saveCoins">コイン用テンプレートをJSON出力</button>
+        <button id="suggestCoins">コイン数の候補を計算</button>
+      </div>
+      <p id="coinStatus" role="status"></p>
+    </div>
+  </section>
+  <section>
+    <h2>枠ごとの確認</h2>
+    <p>図鑑番号を確認したカードを顔参照に登録すると、別の画像で似たカードの候補を探せます。再臨・霊衣で絵柄が異なる場合は、その絵柄も参照に登録してください。</p>
+    <label>保存済みのサーヴァント参照JSON<input id="servantRefsFile" type="file" accept=".json,application/json"></label>
+    <div class="buttons"><button id="saveServantRefs">顔画像の参照をJSON出力</button><button id="suggestServants">図鑑番号の候補を計算</button></div>
+    <details>
+      <summary>図鑑の顔アイコンを参照に追加</summary>
+      <p>Atlas Academyの正方形の顔アイコン（Faces）と、その画像の図鑑番号を選びます。絵柄を確認してから登録してください。</p>
+      <label>図鑑番号<input id="atlasPortraitId" type="text" inputmode="numeric"></label>
+      <label>保存した顔アイコン<input id="atlasPortraitFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <button id="addAtlasPortrait" type="button" disabled>図鑑アイコンを登録</button>
+    </details>
+    <p id="servantRefStatus" role="status"></p>
+    <div class="buttons"><button id="loadServantNames" disabled>保存済みマスタから名前を読み込む</button></div>
+    <label>または育成計画で出力した素材マスタJSON<input id="servantNamesFile" type="file" accept=".json,application/json"></label>
+    <p id="servantNameStatus" role="status"></p>
+    <p>プレビューに写っている値を確認してください。読み取れない枠は「不明」にします。カード位置は画像内の行・列で示します。</p>
+    <div id="skillCards"></div>
+    <button id="exportSkills" disabled>確認済みの通常スキルをJSON出力</button>
+    <button id="suggestOverlaps" disabled>撮影順の重複候補を調べる</button>
+    <div id="overlapDecisions"></div>
+    <button id="exportSkillBatch" disabled>育成計画用の確認済みデータをJSON出力</button>
+    <p id="skillExportStatus" role="status"></p>
+  </section>
+  <footer>処理はブラウザ内で完結します。テンプレートには手元の画像由来の情報が含まれます。育成計画で確認済みJSONを開き、カードごとに反映先の個体を選択してください。</footer>
+</main><script type="module" src="./skills.js"></script></body>
+</html>

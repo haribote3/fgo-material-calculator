@@ -1,0 +1,76 @@
+import { addLocalReference } from './local-references.js';
+import { featureDistances, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
+
+export type PortraitFeatures = { centered: Feature; legacy: Feature; exchange?: readonly Feature[] };
+export type ServantReferences = { schemaVersion: 2; kind: 'servant'; centered: Reference[]; legacy: Reference[] };
+export type ServantCandidate = { id: string; distance: number };
+
+export const emptyServantReferences = (): ServantReferences =>
+  ({ schemaVersion: 2, kind: 'servant', centered: [], legacy: [] });
+
+export function portraitRegion(card: Rect): Rect {
+  const left = Math.round(card.w * .15), right = Math.round(card.w * .86);
+  const top = Math.round(card.h * .22), bottom = Math.round(card.h * .455);
+  return { x: card.x + left, y: card.y + top, w: right - left, h: bottom - top };
+}
+
+export function exchangePortraitRegions(card: Rect): Rect[] {
+  const region = portraitRegion(card);
+  return [
+    { ...region, y: region.y - 1 },
+    { ...region, y: region.y + 1 },
+    { x: region.x - 2, y: region.y - 1, w: region.w + 4, h: region.h + 4 },
+  ];
+}
+
+export function atlasPortraitRegion(size: number): Rect {
+  const x = Math.round(size * .13), y = Math.round(size * .22);
+  return { x, y, w: Math.round(size * .87) - x, h: Math.round(size * .50) - y };
+}
+
+export function validateServantReferences(input: unknown): ServantReferences {
+  const pack = input as { schemaVersion?: unknown; kind?: unknown; references?: unknown; centered?: unknown; legacy?: unknown };
+  if (!pack || pack.kind !== 'servant') throw new Error('サーヴァント参照のJSONを選択してください');
+  const next = emptyServantReferences();
+  if (pack.schemaVersion === 1) next.legacy = validateLibrary(pack.references);
+  else if (pack.schemaVersion === 2) {
+    next.centered = validateLibrary(pack.centered);
+    next.legacy = validateLibrary(pack.legacy);
+  } else throw new Error('サーヴァント参照のバージョンに対応していません');
+  if (next.centered.length + next.legacy.length > MAX_REFS) throw new Error('サーヴァント参照の件数が上限を超えています');
+  return next;
+}
+
+export function registerServantReference(
+  pack: ServantReferences, id: string, feature: Feature, sha: string, row: number, column: number,
+) {
+  const variant = `${sha}:${row}:${column}`;
+  if (pack.legacy.some((reference) => reference.variant === variant && reference.id !== id)) {
+    throw new Error('同じ画像位置に別の図鑑番号が登録済みです');
+  }
+  const centered = addLocalReference(pack.centered, id, feature, sha, row, column);
+  if (centered.length + pack.legacy.length > MAX_REFS) throw new Error('サーヴァント参照の件数が上限を超えています');
+  return { ...pack, centered };
+}
+
+function rank(features: readonly Feature[], refs: Reference[], hashWeight: number, cutoff: number): ServantCandidate[] {
+  const best = new Map<string, number>();
+  for (const ref of refs) for (const feature of features) {
+    const { hashDistance, colorDistance } = featureDistances(feature, ref.feature);
+    const score = hashWeight * hashDistance / 63 + (1 - hashWeight) * colorDistance;
+    if (score <= cutoff && score < (best.get(ref.id) ?? Infinity)) best.set(ref.id, score);
+  }
+  return [...best].sort(([aid, a], [bid, b]) => a - b || Number(aid) - Number(bid))
+    .slice(0, 3).map(([id, distance]) => ({ id, distance }));
+}
+
+export function rankServantReferences(features: PortraitFeatures, pack: ServantReferences): ServantCandidate[] {
+  const centered = rank([features.centered], pack.centered, .45, .14);
+  if (centered.length) return centered;
+  if (features.exchange?.length) {
+    // Check the margin against a different servant even outside the proposal cutoff.
+    const [best, next] = rank(features.exchange, pack.centered, .45, .19);
+    if (best && best.distance <= .15 && (!next || next.distance - best.distance >= .04)) return [best];
+  }
+  return rank([features.legacy], pack.legacy, .65, .18);
+}

@@ -1,0 +1,568 @@
+"""Browser integration test. No real FGO data, no external network."""
+import functools, http.server, json, os, pathlib, struct, threading, zlib
+from playwright.sync_api import sync_playwright, expect
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self,*args): pass
+
+def png(variant=0,size=32):
+    def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+    rows=b''.join(b'\0'+bytes(((x*7+y*3) if variant==0 else (x*3+y*7) if variant==1 else (x*7+y*3+11))%256 for x in range(size)) for y in range(size))
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',size,size,8,0,0,0,0))+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b'')
+
+server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Quiet,directory=str(ROOT)))
+threading.Thread(target=server.serve_forever,daemon=True).start()
+origin=f'http://127.0.0.1:{server.server_port}'
+try:
+    with sync_playwright() as p:
+        executable=os.environ.get('CHROMIUM_PATH')
+        b=p.chromium.launch(headless=True,**({'executable_path':executable} if executable else {}))
+        ctx=b.new_context(accept_downloads=True)
+        requests=[]; errors=[]; ctx.on('request',lambda r: requests.append(r.url))
+        page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
+        # Block all external connections by default. Mock only explicit probe URLs later.
+        def intercept(route):
+            u=route.request.url
+            if u.startswith(origin+'/'): route.continue_()
+            elif u=='https://api.atlasacademy.io/info': route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'application/json'},body='{"synthetic":true}')
+            elif u=='https://static.atlasacademy.io/test.png': route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'image/png'},body=png())
+            elif u=='https://static.atlasacademy.io/blocked.png': route.abort()
+            else: route.abort()
+        ctx.route('**/*',intercept)
+        page.goto(origin+'/dist/index.html')
+        expect(page).to_have_title('FGO素材計算')
+        expect(page.locator('h1')).to_have_text('FGO素材計算')
+        # Use identical artificial image buffers; no reference data.
+        image={'name':'synthetic.png','mimeType':'image/png','buffer':png()}
+        page.locator('#imageA').set_input_files(image);page.locator('#imageB').set_input_files(image)
+        page.locator('#compare').click();expect(page.locator('#hashresult')).to_contain_text('pHash距離: 0 / 63')
+        page.locator('#cache').click();expect(page.locator('#cacheresult')).to_contain_text('特徴量のみ保存')
+        page.reload();page.locator('#readcache').click();expect(page.locator('#cacheresult')).to_contain_text('"distance": 0')
+        page.locator('#clearcache').click();expect(page.locator('#cacheresult')).to_contain_text('消去');page.locator('#readcache').click();expect(page.locator('#cacheresult')).to_have_text('保存なし')
+        print('PASS browser image compare, Worker, IndexedDB persistence and deletion')
+        data={'version':4,'users':[{'servants':{'101':{'cur':{'skills':[4,8,6],'appendSkills':[0,5,1,0,0],'favorite':True}}},'plans':[{'servants':{'101':{'skills':[10,10,10],'appendSkills':[0,10,1,0,0]}}}],'items':{'6501':200}}]}
+        page.locator('#backup').set_input_files({'name':'synthetic.json','mimeType':'application/json','buffer':json.dumps(data).encode()})
+        page.locator('#preview').click();expect(page.locator('#patchresult')).to_contain_text('"after": 120');expect(page.locator('#download')).to_be_enabled()
+        with page.expect_download() as d: page.locator('#download').click()
+        out=json.loads(d.value.path().read_text());assert out['users'][0]['plans']==data['users'][0]['plans'];assert out['users'][0]['items']['6501']==120;assert out['users'][0]['servants']['101']['cur']['skills']==[10,8,6]
+        page.locator('#patch').fill('{"userIndex":0,"servants":{"101":{"appendSkills":[1,null,null,null,null]}}}');expect(page.locator('#download')).to_be_disabled();page.locator('#preview').click();expect(page.locator('#patchresult')).to_contain_text('出力を停止');expect(page.locator('#download')).to_be_disabled()
+        # PoC-02: reference variants, local cache, crop batches and manual review.
+        page.locator('#recognitionLink').click()
+        expect(page.locator('h1')).to_have_text('認識候補の検証')
+        for kind,variant,buf in [('101','base',png()),('101','alternate',png()),('102','base',png(1))]:
+            page.locator('#refId').fill(kind);page.locator('#refVariant').fill(variant)
+            page.locator('#refFile').set_input_files({'name':'synthetic.png','mimeType':'image/png','buffer':buf})
+            page.locator('#addRef').click()
+            expect(page.locator('#referenceStatus')).to_contain_text('登録しました')
+        expect(page.locator('#referenceList')).to_contain_text('3画像 / 2種類')
+        page.locator('#saveLibrary').click();expect(page.locator('#referenceStatus')).to_contain_text('保存しました')
+        page.reload();expect(page.locator('#referenceList')).to_contain_text('0画像 / 0種類')
+        page.locator('#loadLibrary').click();expect(page.locator('#referenceList')).to_contain_text('3画像 / 2種類')
+        page.locator('#queryFile').set_input_files(image);expect(page.locator('#queryDimensions')).to_contain_text('32 × 32 px')
+        page.locator('#cropRects').fill('0,0,32,32\n16,16,16,16')
+        page.locator('#runMatch').click();expect(page.locator('#queryStatus')).to_contain_text('2領域')
+        expect(page.locator('.match-row')).to_have_count(2)
+        expect(page.locator('.match-row').first.locator('.candidate-table').nth(1).locator('tr').nth(1)).to_contain_text('101')
+        expect(page.locator('.review-select').first).to_have_value('unreviewed')
+        page.locator('.review-select').first.select_option('101')
+        page.locator('.review-select').nth(1).select_option('unknown')
+        with page.expect_download() as d: page.locator('#exportReview').click()
+        review=json.loads(d.value.path().read_text())
+        assert review['rows'][0]['selectedId']=='101' and review['rows'][0]['review']=='selected'
+        assert review['rows'][1]['selectedId'] is None and review['rows'][1]['review']=='unknown'
+        assert len(review['sourceSha256'])==64 and review['featureVersion']=='phash-spatial-rgb-v1'
+        page.locator('.review-select').first.select_option('manual')
+        page.locator('#exportReview').click();expect(page.locator('#exportStatus')).to_contain_text('手入力')
+        page.locator('.match-row').first.locator('input').fill('900')
+        with page.expect_download() as d: page.locator('#exportReview').click()
+        assert json.loads(d.value.path().read_text())['rows'][0]['selectedId']=='900'
+        page.locator('#cropRects').fill('31,31,2,2');expect(page.locator('#exportReview')).to_be_disabled()
+        page.locator('#runMatch').click();expect(page.locator('#queryStatus')).to_contain_text('fully inside')
+        expect(page.locator('.match-row')).to_have_count(0)
+        # Independent synthetic validation on a distinct input image.
+        page.locator('#queryFile').set_input_files({'name':'independent-synthetic.png','mimeType':'image/png','buffer':png(2)})
+        expect(page.locator('#queryDimensions')).to_contain_text('32 × 32 px')
+        page.locator('#cropRects').fill('0,0,32,32')
+        with page.expect_download() as d: page.locator('#truthTemplate').click()
+        truth=json.loads(d.value.path().read_text());assert truth['samples'][0]['expectedId']==''
+        truth['samples'][0]['expectedId']='101'
+        page.locator('#runMatch').click();expect(page.locator('#queryStatus')).to_contain_text('1領域')
+        page.locator('.review-select').first.select_option('101')
+        with page.expect_download() as d: page.locator('#exportReview').click()
+        evaluated_report=json.loads(d.value.path().read_text())
+        assert evaluated_report['schemaVersion']==2 and len(evaluated_report['referenceFingerprint'])==64
+        assert len(evaluated_report['referenceManifest'])==3
+        page.locator('#clearLibrary').click();expect(page.locator('#referenceList')).to_contain_text('0画像 / 0種類')
+        page.reload();page.locator('#loadLibrary').click();expect(page.locator('#referenceStatus')).to_contain_text('ありません')
+        print('PASS recognition variants, crop boundaries, local cache, candidate review and manual correction')
+        page.locator('a[href="./evaluation.html"]').click()
+        expect(page.locator('h1')).to_have_text('認識精度評価')
+        page.locator('#reports').set_input_files({'name':'review.json','mimeType':'application/json','buffer':json.dumps(evaluated_report).encode()})
+        page.locator('#truths').set_input_files({'name':'truth.json','mimeType':'application/json','buffer':json.dumps(truth).encode()})
+        page.locator('#evaluate').click();expect(page.locator('#evaluationStatus')).to_contain_text('集計しました')
+        with page.expect_download() as d: page.locator('#exportEval').click()
+        metrics=json.loads(d.value.path().read_text())
+        assert metrics['counts']['holdout']['known']==1 and metrics['rates']['holdout']['reviewAccuracyPct']==100
+        print('PASS independent truth template and local evaluation JSON')
+        page.goto(origin+'/dist/index.html')
+        # Layout: artificial cards, not actual game images.
+        page.locator('#layoutLink').click()
+        expect(page.locator('h1')).to_have_text('画面レイアウト検証')
+        def layout_png():
+            w,h=1536,707
+            rows=bytearray()
+            for y in range(h):
+                rows.append(0)
+                line=bytearray([20,55,130]*w)
+                if any(top<=y<top+128 for top in [185,324,463,602]):
+                    for c in range(7):
+                        x=int(211+130.8*c)
+                        line[x*3:(x+116)*3]=bytes([220,205,160])*116
+                rows.extend(line)
+            def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+            return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b'')
+        page.locator('#layoutFile').set_input_files({'name':'synthetic-layout.png','mimeType':'image/png','buffer':layout_png()})
+        page.locator('#detect').click();expect(page.locator('#layoutStatus')).to_contain_text('完全カード: 21 / 不完全カード: 7')
+        with page.expect_download() as d: page.locator('#layoutExport').click()
+        geometry=json.loads(d.value.path().read_text())
+        assert len(geometry['cells'])==28 and geometry['coordinateSystem']=='original-image-pixels'
+        assert len(page.locator('#layoutCoords').input_value().splitlines())==21
+        page.locator('#screen').select_option('append');expect(page.locator('#layoutExport')).to_be_disabled()
+        page.goto(origin+'/dist/index.html')
+        print('PASS local layout detection, partial cards, crop coordinate export')
+        # Independent material planner: synthetic Atlas-shaped data and local persistence.
+        page.locator('#plannerLink').click()
+        expect(page.locator('h1')).to_have_text('素材管理・育成計画')
+        page.locator('#demoPlanner').click()
+        expect(page.locator('#calculationStatus')).to_contain_text('5/5枠')
+        with page.expect_download() as d: page.locator('#exportResult').click()
+        result=json.loads(d.value.path().read_text())
+        assert result['qp']['required']==22000
+        coin=next(x for x in result['resources'] if x['id']=='90002')
+        assert coin['required']==120 and coin['shortage']==20
+        page.locator('input[data-item-id="90002"]').fill('130')
+        expect(page.locator('#exportResult')).to_be_disabled()
+        page.locator('#calculate').click()
+        with page.expect_download() as d: page.locator('#exportResult').click()
+        result=json.loads(d.value.path().read_text());assert next(x for x in result['resources'] if x['id']=='90002')['shortage']==0
+        with page.expect_download() as d: page.locator('#saveCatalog').click()
+        exported_master=d.value.path().read_bytes()
+        page.locator('#saveLocal').click();expect(page.locator('#persistenceStatus')).to_have_text('保存しました')
+        names_page=ctx.new_page()
+        names_page.goto(origin+'/dist/skills.html')
+        names_page.locator('#loadServantNames').click()
+        expect(names_page.locator('#servantNameStatus')).to_contain_text('1種類の名前')
+        names_page.close()
+        page.reload();page.locator('#loadLocal').click();expect(page.locator('#persistenceStatus')).to_have_text('保存内容を復元しました')
+        page.locator('#calculate').click();expect(page.locator('input[data-item-id="90002"]')).to_have_value('130')
+        page.locator('#servantSelect').select_option('90001');page.locator('#addIndividual').click()
+        expect(page.locator('#planStatus')).to_contain_text('2')
+        # Round-trip plan with a duplicate kind kept as a distinct individual.
+        with page.expect_download() as d: page.locator('#exportPlan').click()
+        plan=json.loads(d.value.path().read_text());assert len(plan['individuals'])==2 and len({x['individualId'] for x in plan['individuals']})==2
+        page.locator('#individualList select[data-field="normalTarget"]').last.select_option('9')
+        page.locator('#calculate').click();expect(page.locator('#calculationStatus')).to_contain_text('未確定の枠あり')
+        # Changes after recalculation/export must update the same owned individual.
+        page.locator('#individualList select[data-field="normalCurrent"]').last.select_option('8')
+        page.locator('#calculate').click();expect(page.locator('#calculationStatus')).to_contain_text('6/6枠')
+        with page.expect_download() as d: page.locator('#exportPlan').click()
+        updated=json.loads(d.value.path().read_text());assert updated['individuals'][1]['normal'][2]==8 and updated['individuals'][1]['normalTargets'][2]==9
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#clearLocal').click();expect(page.locator('#persistenceStatus')).to_have_text('保存内容を削除しました')
+        # A verified stock patch imports only on explicit confirmation.
+        patch={'schemaVersion':1,'kind':'verified-item-stock','sourceSha256':'b'*64,'entries':[{'id':'90002','count':0,'row':0,'column':0}]}
+        page.once('dialog',lambda d:d.dismiss())
+        page.locator('#stockPatchFile').set_input_files({'name':'stock.json','mimeType':'application/json','buffer':json.dumps(patch).encode()})
+        expect(page.locator('#stockImportStatus')).to_have_text('反映を中止しました')
+        page.locator('#stockPatchFile').set_input_files([])
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#stockPatchFile').set_input_files({'name':'stock.json','mimeType':'application/json','buffer':json.dumps(patch).encode()})
+        expect(page.locator('#stockImportStatus')).to_contain_text('1件')
+        page.locator('#calculate').click()
+        with page.expect_download() as d: page.locator('#exportResult').click()
+        imported=json.loads(d.value.path().read_text());assert next(x for x in imported['resources'] if x['id']=='90002')['owned']==0
+        page.goto(origin+'/dist/index.html')
+        print('PASS independent planner, materials/coins/QP, unknown stock, local persistence and duplicate individuals')
+        # Item count UI with artificial cards and generated glyphs.
+        page.locator('#countLink').click()
+        expect(page.locator('h1')).to_have_text('素材所持数認識')
+        def count_image(strings):
+            w,h=1536,707;rgb=bytearray([20,55,130]*(w*h))
+            patterns={
+              '0':['01110','11011','10001','10001','10001','11011','01110'],
+              '1':['010','110','010','010','010','010','111'],
+              '2':['01110','10001','00001','00010','00100','01000','11111'],
+              '3':['11110','00001','00001','01110','00001','00001','11110'],
+              '4':['00010','00110','01010','10010','11111','00010','00010'],
+              '5':['11111','10000','10000','11110','00001','10001','01110'],
+              '6':['01110','10000','10000','11110','10001','10001','01110'],
+              '7':['11111','00001','00010','00100','01000','01000','01000'],
+              '8':['01110','10001','10001','01110','10001','10001','01110'],
+              '9':['01110','10001','10001','01111','00001','00001','01110'],
+              ',':['11','11','01','10']}
+            for col,s in enumerate(strings):
+                x0=319+436*col;y0=124
+                for y in range(y0+4,y0+126):rgb[(y*w+x0)*3:(y*w+x0+420)*3]=bytes([40,75,145])*420
+                x=x0+139+15
+                for ch in s:
+                    pattern=patterns[ch];sy=2 if ch==',' else 3;y=y0+78+(20 if ch==',' else 3)
+                    for j,line in enumerate(pattern):
+                        for k,pixel in enumerate(line):
+                            if pixel=='1':
+                                for dy in range(sy):
+                                    for dx in range(2):
+                                        a=((y+j*sy+dy)*w+x+k*2+dx)*3
+                                        rgb[a:a+3]=bytes([240,240,240])
+                    x+=len(pattern[0])*2+3
+            raw=b''.join(b'\0'+rgb[y*w*3:(y+1)*w*3] for y in range(h))
+            def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+            return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+        page.locator('#countImage').set_input_files({'name':'artificial.png','mimeType':'image/png','buffer':count_image(['1,234,567,890','90,172'])})
+        page.locator('#extractCounts').click();expect(page.locator('#countStatus')).to_contain_text('完全カード 2件')
+        page.locator('.count-label').first.fill('1,234,567,890')
+        page.locator('#trainCounts').click();expect(page.locator('#templateStatus')).to_contain_text('全11文字あり')
+        with page.expect_download() as d: page.locator('#exportTemplates').click()
+        templates=json.loads(d.value.path().read_text())
+        page.reload();page.locator('#templateFile').set_input_files({'name':'templates.json','mimeType':'application/json','buffer':json.dumps(templates).encode()})
+        expect(page.locator('#templateStatus')).to_contain_text('全11文字あり')
+        page.locator('#countImage').set_input_files({'name':'artificial-test.png','mimeType':'image/png','buffer':count_image(['90,172','8,765'])})
+        page.locator('#extractCounts').click();expect(page.locator('#countStatus')).to_contain_text('完全カード 2件')
+        page.locator('#recognizeCounts').click();expect(page.locator('#countRows')).to_contain_text('認識候補: 90,172')
+        first=page.locator('#countRows article').first
+        expect(first.locator('.count-confirm')).not_to_be_checked()
+        first.get_by_text('候補を個数欄に転記').click()
+        first.locator('.count-item').fill('90002');first.locator('.count-confirm').check()
+        with page.expect_download() as d: page.locator('#exportStock').click()
+        stock=json.loads(d.value.path().read_text());assert len(stock['entries'])==1 and stock['entries'][0]['count']==90172
+        first.locator('.count-label').fill('0');expect(first.locator('.count-confirm')).not_to_be_checked()
+        first.locator('.count-label').fill('90,172')
+        first.locator('.count-confirm').check()
+        first.get_by_role('button',name='確認した素材IDでアイコン参照を登録').click()
+        expect(page.locator('#itemRefStatus')).to_contain_text('1件')
+        assets=[{'name':f'count-{i}.png','mimeType':'image/png','buffer':count_image(v)}
+                for i,v in enumerate([['90,172','8,765'],['90,172','7,654']])]
+        page.locator('#countImage').set_input_files(assets+[assets[0]])
+        page.locator('#extractCounts').click()
+        expect(page.locator('#countStatus')).to_contain_text('同一ファイルの除外 1件')
+        page.locator('#suggestItems').click()
+        for image in ['0','1']:
+            page.locator('#countCapture').select_option(image)
+            row=page.locator('#countRows article').first
+            row.locator('.item-candidates').select_option('90002')
+            expect(row.locator('.count-confirm')).not_to_be_checked()
+            row.locator('.count-label').fill('90,172')
+            row.locator('.count-confirm').check()
+        with page.expect_download() as d: page.locator('#exportStockBatch').click()
+        item_batch=json.loads(d.value.path().read_text(encoding='utf-8'))
+        assert len(item_batch['captures'])==2
+        expect(page.locator('#stockStatus')).to_contain_text('素材 1種類')
+        page.goto(origin+'/dist/planner.html')
+        page.locator('#demoPlanner').click()
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#stockPatchFile').set_input_files({
+            'name':'batch-stock.json','mimeType':'application/json','buffer':json.dumps(item_batch).encode()
+        })
+        expect(page.locator('#stockImportStatus')).to_contain_text('1件')
+        print('PASS item icon references and equal stock from overlapping captures')
+        page.goto(origin+'/dist/index.html')
+        print('PASS local count glyph training, template round trip, manual verification and stock export')
+        # Normal skill recognition: train on artificial labels, then classify a different image.
+        page.locator('#skillsLink').click()
+        expect(page.locator('h1')).to_have_text('通常スキルの数字認識')
+        page.locator('#skillFormat').select_option('boxes')
+        def skill_image(values):
+            return bytes(page.evaluate("""values => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 1536; canvas.height = 707;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#143782'; ctx.fillRect(0, 0, 1536, 707);
+                const shapes = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg',
+                                'acdefg', 'abc', 'abcdefg', 'abcdfg'];
+                const rects = {
+                    a: [1,0,8,2], b: [7,2,3,6], c: [7,10,3,6], d: [1,16,8,2],
+                    e: [0,10,3,6], f: [0,2,3,6], g: [1,8,8,2]
+                };
+                for (let col = 0; col < 7; col++) {
+                    const x = Math.floor(211 + col * 130.8);
+                    ctx.fillStyle = '#2b476e'; ctx.fillRect(x, 189, 116, 124);
+                    for (let slot = 0; slot < 3; slot++) {
+                        const level = values[col]?.[slot];
+                        if (level == null) continue;
+                        const left = x + 29 + Math.round(slot * 82 / 3);
+                        ctx.fillStyle = '#f5f5f5';
+                        if (level === 0) {
+                            ctx.fillRect(left + 8, 274, 8, 2);
+                        } else {
+                            const digits = String(level);
+                            const start = left + (digits.length === 2 ? 3 : 8);
+                            Array.from(digits).forEach((digit, i) => {
+                                for (const key of shapes[Number(digit)]) {
+                                    const [dx,dy,w,h] = rects[key];
+                                    ctx.fillRect(start + i * 12 + dx, 264 + dy, w, h);
+                                }
+                            });
+                        }
+                    }
+                }
+                return Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0));
+            }""", values))
+        train_levels=[[1,2,3],[4,5,6],[7,8,9],[10,0,None]]
+        def open_skills(values):
+            page.locator('#skillImage').set_input_files({
+                'name':'synthetic-skills.png','mimeType':'image/png','buffer':skill_image(values)
+            })
+            page.locator('#extractSkills').click()
+            expect(page.locator('#skillStatus')).to_contain_text('完全カード 7件')
+        open_skills(train_levels)
+        expect(page.locator('#suggestSkills')).to_be_disabled()
+        for i, levels in enumerate(train_levels):
+            card=page.locator('#skillCards article').nth(i)
+            for j, level in enumerate(levels):
+                if level is not None:
+                    card.locator('.skill-value').nth(j).select_option(str(level))
+                    card.locator('.skill-confirm').nth(j).check()
+        page.locator('#trainSkills').click()
+        expect(page.locator('#skillTemplateStatus')).to_contain_text('11件')
+        with page.expect_download() as d: page.locator('#saveSkillTemplates').click()
+        skill_pack=json.loads(d.value.path().read_text(encoding='utf-8'))
+        page.reload()
+        page.locator('#skillFormat').select_option('boxes')
+        page.locator('#skillTemplateFile').set_input_files({
+            'name':'skill-template.json','mimeType':'application/json','buffer':json.dumps(skill_pack).encode()
+        })
+        expect(page.locator('#skillTemplateStatus')).to_contain_text('Lv.1～10 あり')
+        open_skills([[10,0,1],[10,None,1]])
+        expect(page.locator('#exportSkills')).to_be_disabled()
+        page.locator('#suggestSkills').click()
+        first_card,second_card=[page.locator('#skillCards article').nth(i) for i in range(2)]
+        expect(first_card.locator('.skill-candidate')).to_have_text(['候補 Lv.10','候補 未解放（−）','候補 Lv.1'])
+        expect(second_card.locator('.skill-candidate')).to_have_text(['候補 Lv.10','候補 不明','候補 Lv.1'])
+        first_card.get_by_role('button',name='候補を転記').nth(1).click()
+        expect(first_card.locator('.skill-confirm').nth(1)).not_to_be_checked()
+        expect(page.locator('#exportSkills')).to_be_disabled()
+        first_card.locator('.skill-confirm').nth(1).check()
+        second_card.get_by_role('button',name='候補を転記').first.click()
+        second_card.locator('.skill-confirm').first.check()
+        with page.expect_download() as d: page.locator('#exportSkills').click()
+        skills=json.loads(d.value.path().read_text(encoding='utf-8'))
+        assert skills['entries']==[
+            {'row':0,'column':0,'normal':[None,0,None]},
+            {'row':0,'column':1,'normal':[10,None,None]}
+        ], skills
+        second_card.locator('.skill-value').first.select_option('9')
+        expect(second_card.locator('.skill-confirm').first).not_to_be_checked()
+        open_skills([[1,2,3]])
+        expect(page.locator('#exportSkills')).to_be_disabled()
+        page.goto(origin+'/dist/index.html')
+        print('PASS normal skill recognition, template round trip, locked versus unknown and manual review')
+        page.locator('#skillsLink').click()
+        page.locator('#skillMode').select_option('append')
+        page.locator('#skillFormat').select_option('boxes')
+        expect(page.locator('h1')).to_have_text('アペンドスキル・コイン認識')
+        def append_image(levels, counts, variant):
+            return bytes(page.evaluate("""([levels, counts, variant]) => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 1536; canvas.height = 707;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#143782'; ctx.fillRect(0, 0, 1536, 707);
+                ctx.fillStyle = '#12345' + variant; ctx.fillRect(0, 0, 5, 5);
+                const glyphs = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg', 'acdefg', 'abc', 'abcdefg', 'abcdfg'];
+                const rects = {
+                    a: [1,0,8,2], b: [7,2,3,6], c: [7,10,3,6], d: [1,16,8,2],
+                    e: [0,10,3,6], f: [0,2,3,6], g: [1,8,8,2]
+                };
+                function digit(ch, left, top, sx, sy, coin) {
+                    const shape = ch === '1' && coin ? 'bcd' : glyphs[Number(ch)];
+                    for (const key of shape) {
+                        const [x,y,w,h] = rects[key];
+                        ctx.fillRect(left + Math.round(x*sx), top + Math.round(y*sy),
+                                     Math.max(1, Math.round(w*sx)), Math.max(1, Math.round(h*sy)));
+                    }
+                }
+                for (let col = 0; col < 8; col++) {
+                    const x = Math.floor(232 + col * 137.2);
+                    ctx.fillStyle = '#2b476e'; ctx.fillRect(x, 189, 122, 130);
+                    if (col === 3 && variant === 3) {
+                        ctx.fillStyle = '#ffeedd'; ctx.fillRect(x + 17, 215, 91, 33);
+                    }
+                    ctx.fillStyle = '#f5f5f5';
+                    for (let slot = 0; slot < 5; slot++) {
+                        const value = levels[col]?.[slot];
+                        if (value == null) continue;
+                        const left = x + 14 + Math.round(slot * 103 / 5);
+                        if (value === 0) ctx.fillRect(left + 6, 273, 8, 2);
+                        else Array.from(String(value)).forEach((ch, i) =>
+                            digit(ch, left + (value === 10 ? 2 : 6) + i*8, 265, .7, 1, false));
+                    }
+                    let left = x + 13;
+                    for (const ch of counts[col] ?? '') {
+                        if (ch === ',') {
+                            ctx.fillRect(left + 1, 296, 3, 4);
+                            ctx.fillRect(left, 299, 3, 2);
+                            left += 5;
+                        } else {
+                            digit(ch, left, 285, .7, .85, true);
+                            left += 9;
+                        }
+                    }
+                }
+                return Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0));
+            }""", [levels,counts,variant]))
+        def append_file(name, levels, counts, variant):
+            return {'name':name,'mimeType':'image/png','buffer':append_image(levels,counts,variant)}
+        all_levels=[[1,2,3,4,5],[6,7,8,9,10],[0]]
+        sample=append_file('append-training.png',all_levels,['1,234,567,890'],1)
+        page.locator('#skillImage').set_input_files(sample)
+        page.locator('#extractSkills').click()
+        expect(page.locator('#skillStatus')).to_contain_text('完全カード 8件')
+        for i, levels in enumerate(all_levels):
+            card=page.locator('#skillCards article').nth(i)
+            for j, level in enumerate(levels):
+                card.locator('.skill-value').nth(j).select_option(str(level))
+                card.locator('.skill-confirm').nth(j).check()
+        page.locator('#trainSkills').click()
+        expect(page.locator('#skillTemplateStatus')).to_contain_text('11件')
+        card=page.locator('#skillCards article').first
+        card.locator('.skill-coins').fill('1,234,567,890')
+        card.locator('.skill-coins-confirm').check()
+        page.locator('#trainCoins').click()
+        expect(page.locator('#coinStatus')).to_contain_text('不足文字 なし')
+        card.locator('.skill-kind').fill('90001')
+        card.locator('.skill-kind-confirm').check()
+        card.get_by_role('button',name='この図鑑番号で顔画像の参照を登録').click()
+        expect(page.locator('#servantRefStatus')).to_contain_text('1件')
+        with page.expect_download() as d: page.locator('#saveServantRefs').click()
+        face_pack=json.loads(d.value.path().read_text(encoding='utf-8'))
+        assert face_pack['schemaVersion']==2 and face_pack['centered'][0]['id']=='90001' and not face_pack['legacy']
+
+        common_levels=[10,0,2,3,1]
+        left=append_file('left.png',[[]]*7+[common_levels],['']*7+['90,172'],2)
+        right=append_file('right.png',[common_levels],['90,172'],3)
+        page.locator('#skillImage').set_input_files([left,right,right])
+        page.locator('#extractSkills').click()
+        expect(page.locator('#skillStatus')).to_contain_text('同一ファイルの除外 1件')
+        page.locator('#suggestSkills').click()
+        page.locator('#suggestCoins').click()
+        page.locator('#suggestServants').click()
+        page.locator('#servantNamesFile').set_input_files({
+            'name':'exported-master.json','mimeType':'application/json','buffer':exported_master
+        })
+        expect(page.locator('#servantNameStatus')).to_contain_text('1種類の名前')
+        page.locator('#skillCapture').select_option('1')
+        expect(page.locator('#skillCards article').nth(3).locator('.skill-kind-no-match')).to_be_visible()
+        for image, position in [('0',7),('1',0)]:
+            page.locator('#skillCapture').select_option(image)
+            card=page.locator('#skillCards article').nth(position)
+            expect(card.locator('.skill-candidate')).to_have_text(['候補 Lv.10','候補 未解放（−）','候補 Lv.2','候補 Lv.3','候補 Lv.1'])
+            expect(card.locator('.coin-candidate')).to_have_text('コイン候補 90,172')
+            expect(card.locator('.skill-kind-candidates option[value="90001"]')).to_have_text('No.90001 架空サーヴァント')
+            card.locator('.skill-kind-candidates').select_option('90001')
+            expect(card.locator('.skill-kind-name')).to_have_text('No.90001 架空サーヴァント')
+            expect(card.locator('.skill-kind-confirm')).not_to_be_checked()
+            card.locator('.skill-kind-confirm').check()
+            for j, level in enumerate(common_levels):
+                card.locator('.skill-value').nth(j).select_option(str(level))
+                card.locator('.skill-confirm').nth(j).check()
+            card.get_by_role('button',name='コイン候補を転記').click()
+            expect(card.locator('.skill-coins-confirm')).not_to_be_checked()
+            card.locator('.skill-coins-confirm').check()
+        page.locator('#suggestOverlaps').click()
+        page.locator('.skill-overlap').select_option('1')
+        with page.expect_download() as d: page.locator('#exportSkillBatch').click()
+        append_batch=json.loads(d.value.path().read_text(encoding='utf-8'))
+        assert len(append_batch['entries'])==1 and len(append_batch['entries'][0]['observations'])==2
+        assert append_batch['entries'][0]['coins']==90172
+
+        page.goto(origin+'/dist/planner.html')
+        page.locator('#demoPlanner').click()
+        page.locator('#servantSelect').select_option('90001')
+        page.locator('#addIndividual').click()
+        page.locator('#skillBatchFile').set_input_files({
+            'name':'append-review.json','mimeType':'application/json','buffer':json.dumps(append_batch).encode()
+        })
+        assignment=page.locator('#skillAssignments select').first
+        expect(assignment).to_have_value('')
+        second_id=assignment.locator('option').last.get_attribute('value')
+        assignment.select_option(second_id)
+        page.once('dialog',lambda d:d.dismiss())
+        page.locator('#applySkills').click()
+        expect(page.locator('#skillImportStatus')).to_have_text('反映を中止しました')
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#applySkills').click()
+        expect(page.locator('#skillImportStatus')).to_contain_text('反映しました')
+        expect(page.locator('#individualList article').first.locator('select[data-field="appendCurrent"]').first).to_have_value('0')
+        expect(page.locator('#individualList article').last.locator('select[data-field="appendCurrent"]').first).to_have_value('10')
+        with page.expect_download() as d: page.locator('#exportPlan').click()
+        after_batch=json.loads(d.value.path().read_text(encoding='utf-8'))
+        assert after_batch['stock']['90002']==90172
+        assert after_batch['individuals'][0]['appendTargets']==[2,None,10,None,None]
+        print('PASS append level and coin candidates, portrait references, duplicate capture review and per-copy planner import')
+        page.goto(origin+'/dist/skills.html')
+        page.locator('#skillMode').select_option('append')
+        page.locator('#skillFormat').select_option('boxes')
+        page.locator('#skillMode').select_option('exchange')
+        expect(page.locator('#skillNumbers')).to_be_visible()
+        expect(page.locator('#skillFormatRow')).to_be_hidden()
+        expect(page.locator('#skillTemplateStatus')).to_contain_text('登録済み')
+        expect(page.locator('#coinTools')).to_be_hidden()
+        page.locator('#skillImage').set_input_files(sample)
+        page.locator('#extractSkills').click()
+        expect(page.locator('#skillCards article')).to_have_count(8)
+        expect(page.locator('.skill-value')).to_have_count(40)
+        expect(page.locator('.skill-coins')).to_have_count(0)
+        page.get_by_text('図鑑の顔アイコンを参照に追加',exact=True).click()
+        page.locator('#atlasPortraitId').fill('90001')
+        page.locator('#atlasPortraitFile').set_input_files({'name':'not-an-icon.png','mimeType':'image/png','buffer':png()})
+        page.locator('#addAtlasPortrait').click()
+        expect(page.locator('#servantRefStatus')).to_contain_text('正方形の顔アイコン')
+        page.locator('#atlasPortraitFile').set_input_files({'name':'local-icon.png','mimeType':'image/png','buffer':png(size=64)})
+        page.locator('#addAtlasPortrait').click()
+        expect(page.locator('#servantRefStatus')).to_contain_text('1件の顔参照')
+        with page.expect_download() as d: page.locator('#saveServantRefs').click()
+        assert json.loads(d.value.path().read_text())['centered'][0]['id']=='90001'
+        page.locator('#suggestServants').click()
+        assert not any(value for value in page.locator('.skill-kind-confirm').evaluate_all('els=>els.map(e=>e.checked)'))
+        expect(page.locator('#exportSkillBatch')).to_be_disabled()
+        card=page.locator('#skillCards article').first
+        card.locator('.skill-kind').fill('90001')
+        card.locator('.skill-kind-confirm').check()
+        card.locator('.skill-value').nth(0).select_option('0')
+        card.locator('.skill-confirm').nth(0).check()
+        card.locator('.skill-value').nth(1).select_option('10')
+        expect(card.locator('.skill-confirm').nth(1)).not_to_be_checked()
+        with page.expect_download() as d: page.locator('#exportSkillBatch').click()
+        exchange_file=d.value.path().read_bytes()
+        exchange_batch=json.loads(exchange_file)
+        assert exchange_batch['mode']=='append' and len(exchange_batch['entries'])==1
+        assert exchange_batch['entries'][0]['levels']==[0,None,None,None,None] and exchange_batch['entries'][0]['coins'] is None
+        page.locator('#skillMode').select_option('append')
+        expect(page.locator('#skillFormat')).to_have_value('boxes')
+        expect(page.locator('#skillTemplateStatus')).to_contain_text('不足レベル')
+        page.goto(origin+'/dist/planner.html')
+        page.locator('#demoPlanner').click()
+        page.locator('#servantSelect').select_option('90001')
+        page.locator('#addIndividual').click()
+        second=page.locator('#individualList article').last.locator('select[data-field="appendCurrent"]')
+        expect(second.nth(0)).to_have_value('')
+        page.locator('#skillBatchFile').set_input_files({'name':'exchange-review.json','mimeType':'application/json','buffer':exchange_file})
+        assignment=page.locator('#skillAssignments select').first
+        expect(assignment).to_have_value('')
+        assignment.select_option(assignment.locator('option').last.get_attribute('value'))
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#applySkills').click()
+        expect(page.locator('#skillImportStatus')).to_contain_text('反映しました')
+        expect(second.nth(0)).to_have_value('0')
+        expect(second.nth(1)).to_have_value('')
+        print('PASS exchange portrait and slot review, local catalog icon import, and confirmed-only planner import')
+        page.goto(origin+'/dist/index.html')
+        assert all(u.startswith(origin+'/') or u.startswith('blob:') for u in requests),requests
+        print('PASS browser JSON preview, download, warning block; zero external requests during private processing')
+        page.locator('#probe').click();expect(page.locator('#proberesult')).to_contain_text('取得条件');assert not any('atlasacademy.io' in u for u in requests)
+        page.locator('#permission').check();page.locator('#probe').click();expect(page.locator('#proberesult')).to_contain_text('JSON解析成功')
+        page.locator('#probeurl').fill('https://static.atlasacademy.io/test.png');page.locator('#probe').click();expect(page.locator('#proberesult')).to_contain_text('Canvasピクセル読み取り成功')
+        page.locator('#probeurl').fill('https://static.atlasacademy.io/blocked.png');page.locator('#probe').click();expect(page.locator('#proberesult')).to_contain_text('取得失敗')
+        assert not errors,errors
+        print('PASS explicit external probe opt-in, mocked JSON/image success, mocked connection failure')
+        print('Chromium',b.version,'; actual Atlas Academy network NOT tested')
+        b.close()
+finally: server.shutdown();server.server_close()

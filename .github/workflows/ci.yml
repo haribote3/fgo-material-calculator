@@ -1,0 +1,79 @@
+name: PoC validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy_pages:
+        description: Publish the validated build to GitHub Pages
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_test.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poc-static-build
+          path: dist/
+          include-hidden-files: true
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poc-local-trial
+          path: |
+            dist/
+            local-trial/
+          include-hidden-files: true
+          retention-days: 7
+      - name: Upload Pages artifact
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_pages
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist/
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_pages
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify the public Pages URL
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          test -n "$PAGE_URL"
+          site="${PAGE_URL%/}"
+          curl_options=(--fail --silent --show-error --max-time 25 --retry 4 --retry-delay 5 --retry-all-errors)
+          curl "${curl_options[@]}" "$site/" -o "$RUNNER_TEMP/pages-index.html"
+          grep -Fq '<title>FGO素材計算</title>' "$RUNNER_TEMP/pages-index.html"
+          curl "${curl_options[@]}" "$site/planner.html" -o "$RUNNER_TEMP/pages-planner.html"
+          grep -Fq 'id="demoPlanner"' "$RUNNER_TEMP/pages-planner.html"
+          curl "${curl_options[@]}" "$site/license.txt" -o "$RUNNER_TEMP/pages-license.txt"
+          grep -Fxq 'MIT License' "$RUNNER_TEMP/pages-license.txt"

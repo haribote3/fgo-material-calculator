@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  addOutlineExamples, emptyOutlinePack, trainOutlinedRow, suggestOutlinedRow,
+  validateOutlinePack, outlinedPixels, emptyOutlineCoins, suggestOutlinedCoins, validateOutlineCoins, addOutlinedCoins, trainOutlinedCoins,
+} from '../dist/outlined-numbers.js';
+
+const width = 116, height = 128;
+
+function mask(levels, dx = 0, dy = 0, mode = 'normal') {
+  const append = mode === 'append';
+  const width = append ? 122 : 116, height = append ? 134 : 128;
+  const pitch = append ? 18.5 : 17.5;
+  const white = new Uint8Array(width * height), gold = new Uint8Array(width * height);
+  const mark = (channel, x, y) => { channel[Math.round(y) * width + Math.round(x)] = 1; };
+  let x = width - 12 + dx;
+  const y = (append ? 91 : 87.5) + dy;
+  for (let i = levels.length - 1; i >= 0; i--) {
+    const level = levels[i], advance = pitch + (level === 10 ? 9 : 0);
+    for (let yy = -4; yy <= 4; yy++) for (let xx = -14; xx <= 4; xx++) {
+      if (level === 0 && Math.abs(yy) < 2 && Math.abs(xx) < 4) mark(white, x + xx, y + yy);
+      if (level === 9 && Math.abs(xx) < 5 && (yy < -2 || yy > 2 || xx > 2)) mark(gold, x + xx, y + yy);
+      if (level === 10 && ((xx >= -12 && xx <= -10) || (Math.abs(xx) < 5 && (Math.abs(xx) > 2 || Math.abs(yy) > 2)))) {
+        mark(white, x + xx, y + yy);
+      }
+    }
+    if (i > 0) for (let yy = -3; yy <= 3; yy++) mark(white, x - advance + pitch / 2 - yy * .53, y + yy);
+    x -= advance;
+  }
+  return { width, height, white, gold };
+}
+
+test('right-aligned mixed-width slots can be learned and matched despite small shifts', () => {
+  const levels = [9, 10, 0];
+  const samples = trainOutlinedRow(mask(levels), 'normal', levels);
+  assert.equal(samples.length, 3);
+  const pack = addOutlineExamples(emptyOutlinePack('normal'), samples);
+  assert.deepEqual(suggestOutlinedRow(mask(levels, 1, -1), 'normal', pack.examples), levels);
+  assert.deepEqual(suggestOutlinedRow(mask([]), 'normal', pack.examples), [null, null, null]);
+  assert.throws(() => validateOutlinePack(pack, 'append'), /画面種別/);
+});
+
+test('only bright strokes with a dark outline contribute to the mask', () => {
+  const width = 22, height = 16;
+  const pixels = new Uint8ClampedArray(width * height * 4).fill(245);
+  for (let y = 4; y < 12; y++) for (let x = 4; x < 18; x++) {
+    const fill = x >= 9 && x <= 11 && y >= 6 && y <= 9 ? [245, 224, 47, 255] : [38, 38, 38, 255];
+    pixels.set(fill, (y * width + x) * 4);
+  }
+  const outline = outlinedPixels(pixels, width, height);
+  assert.equal(outline.gold[7 * width + 10], 1);
+  assert.equal(outline.white[8 * width + 6], 0);
+  assert.equal(outline.white[8 * width + 16], 0);
+});
+
+test('coin recognition waits for all digits and rejects incompatible packs', () => {
+  assert.equal(suggestOutlinedCoins(mask([0, 9, 10]), emptyOutlineCoins()), null);
+  assert.throws(() => validateOutlineCoins({ algorithm: 'outlined-coin-v1', examples: [{ char: '0', pixels: [1] }] }), /不正/);
+});
+
+test('limited gold examples leave a close unseen shape unknown while a clear dash survives background noise', () => {
+  const row = [9, 10, 0];
+  const pack = addOutlineExamples(emptyOutlinePack('normal'), trainOutlinedRow(mask(row), 'normal', row));
+  const unknown = mask(row);
+  for (let y = 86; y <= 90; y++) for (let x = 56; x <= 60; x++) unknown.gold[y * width + x] = 1;
+  assert.deepEqual(suggestOutlinedRow(unknown, 'normal', pack.examples), [null, 10, 0]);
+
+  const noisy = mask(row);
+  for (const y of [82, 83, 93]) for (let x = 99; x <= 109; x++) noisy.white[y * width + x] = 1;
+  assert.deepEqual(suggestOutlinedRow(noisy, 'normal', pack.examples), row);
+});
+
+function coinMask(text, dx = 0, dy = 0) {
+  const width = 122, height = 134;
+  const white = new Uint8Array(width * height), gold = new Uint8Array(width * height);
+  const patterns = [
+    '111101101101111', '010110010010111', '111001111100111', '111001111001111',
+    '101101111001001', '111100111001111', '111100111101111', '111001001001001',
+    '111101111101111', '111101111001111',
+  ];
+  for (const [slot, digit] of [...text].reverse().entries()) {
+    const center = Math.round(width - 16 - slot * 10.5);
+    for (const [i, value] of [...patterns[Number(digit)]].entries()) {
+      if (value !== '1') continue;
+      const x = center - 2 + i % 3 * 2 + dx, y = 105 + Math.floor(i / 3) * 2 + dy;
+      white[y * width + x] = white[y * width + x + 1] = 1;
+      white[(y + 1) * width + x] = white[(y + 1) * width + x + 1] = 1;
+    }
+  }
+  return { width, height, white, gold };
+}
+
+test('coin reading finds shifted supported digits and leaves a lone match or blank unknown', () => {
+  const examples = ['123', '456', '789', '90'].flatMap((text) => trainOutlinedCoins(coinMask(text), text));
+  const pack = addOutlinedCoins(emptyOutlineCoins(), examples);
+  assert.equal(suggestOutlinedCoins(coinMask('247', 1, 1), pack), '247');
+  assert.equal(suggestOutlinedCoins(coinMask('7'), pack), null);
+  assert.equal(suggestOutlinedCoins(coinMask(''), pack), null);
+});
+
+test('append leaves a close unseen gold glyph unknown until a matching example is registered', () => {
+  const known = [0, 0, 0, 9, 0], revised = [0, 0, 0, 8, 0];
+  const original = mask(known, 0, 0, 'append');
+  const query = mask(known, 0, 0, 'append');
+  for (let y = 89; y <= 93; y++) for (let x = 88; x <= 92; x++) query.gold[y * query.width + x] = 1;
+  const pack = addOutlineExamples(emptyOutlinePack('append'), trainOutlinedRow(original, 'append', known));
+  assert.deepEqual(suggestOutlinedRow(query, 'append', pack.examples), [0, 0, 0, null, 0]);
+  const expanded = addOutlineExamples(pack, trainOutlinedRow(query, 'append', revised));
+  assert.deepEqual(suggestOutlinedRow(query, 'append', expanded.examples), revised);
+  assert.deepEqual(suggestOutlinedRow(original, 'append', expanded.examples), known);
+});
+
+test('exchange matches gold dashes and tens using append examples while leaving blank slots unknown', () => {
+  const levels = [0, 10, 9, 0, 0];
+  const sample = mask(levels, 0, 0, 'append');
+  const pack = addOutlineExamples(emptyOutlinePack('append'), trainOutlinedRow(sample, 'append', levels));
+  const switchMask = { ...sample, white: new Uint8Array(sample.white.length),
+    gold: Uint8Array.from(sample.gold, (pixel, i) => pixel || sample.white[i]) };
+  assert.deepEqual(suggestOutlinedRow(switchMask, 'exchange', pack.examples), levels);
+  const blank = { ...switchMask, gold: new Uint8Array(sample.gold.length) };
+  assert.deepEqual(suggestOutlinedRow(blank, 'exchange', pack.examples), [null, null, null, null, null]);
+  const examples = trainOutlinedRow(switchMask, 'exchange', levels);
+  assert.equal(examples.length, 5);
+  assert.deepEqual(addOutlineExamples(emptyOutlinePack('append'), examples), pack);
+});
+
+test('exchange with missing templates abstains on a similar unregistered numeral', () => {
+  const glyphs = {
+    6: ['01110', '11000', '11000', '11110', '11011', '11011', '01110'],
+    8: ['01110', '11011', '11011', '01110', '11011', '11011', '01110'],
+    9: ['01110', '11011', '11011', '01111', '00011', '00011', '01110'],
+  };
+  const values = (level) => [0, 0, level, 0, 0];
+  const paint = (level) => {
+    const row = mask([0, 0, null, 0, 0], 0, 0, 'append');
+    for (const [y, pixels] of glyphs[level].entries()) {
+      for (const [x, pixel] of [...pixels].entries()) row.gold[(88 + y) * row.width + 71 + x] = Number(pixel);
+    }
+    return row;
+  };
+  const switching = (level) => {
+    const row = paint(level);
+    return { ...row, white: new Uint8Array(row.white.length), gold: Uint8Array.from(row.gold, (pixel, i) => pixel || row.white[i]) };
+  };
+  const templates = (levels) => levels.flatMap((level) => trainOutlinedRow(paint(level), 'append', values(level)));
+  const known = templates([8, 9]);
+  assert.deepEqual(suggestOutlinedRow(switching(6), 'exchange', known), values(null));
+  assert.deepEqual(suggestOutlinedRow(switching(6), 'exchange', templates([8])), values(null));
+  assert.deepEqual(suggestOutlinedRow(switching(8), 'exchange', templates([8])), values(8));
+  assert.deepEqual(suggestOutlinedRow(switching(8), 'exchange', known), values(8));
+  assert.deepEqual(suggestOutlinedRow(switching(6), 'exchange', templates([6, 8, 9])), values(6));
+});
+
+test('gold numeral matching tolerates portrait detail along the outer rows', () => {
+  const levels = [9, 10, 0];
+  const pack = addOutlineExamples(emptyOutlinePack('normal'), trainOutlinedRow(mask(levels), 'normal', levels));
+  const query = mask(levels);
+  for (const y of [82, 83, 93, 94]) {
+    for (let x = 55; x <= 64; x++) query.gold[y * query.width + x] = 1;
+  }
+  assert.deepEqual(suggestOutlinedRow(query, 'normal', pack.examples), levels);
+});
+
+test('normal level ten stays readable when the strip contains background near its outside rows', () => {
+  const levels = [9, 9, 10];
+  const pack = addOutlineExamples(emptyOutlinePack('normal'), trainOutlinedRow(mask(levels), 'normal', levels));
+  const query = mask(levels);
+  for (const y of [82, 83, 93, 94]) {
+    for (let x = 91; x <= 108; x++) query.white[y * query.width + x] = 1;
+  }
+  assert.deepEqual(suggestOutlinedRow(query, 'normal', pack.examples), levels);
+});

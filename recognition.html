@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; img-src 'self' blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>認識候補の検証 | FGO素材計算</title><link rel="stylesheet" href="./style.css"></head>
+<body><main><header><a href="./index.html">← PoC-01 に戻る</a><p class="eyebrow">LOCAL MATCHING LAB / PoC-02</p><h1>認識候補の検証</h1><p>ローカル参照画像と任意の画像領域を比較します。正解率は未測定で、候補は自動確定しません。このページには外部APIへの接続機能はありません。</p></header>
+<section><h2>01　参照画像の登録</h2><p>使用条件を確認した切り出し済みの参照画像を選択します。種類IDと再臨・霊衣等の差分名を指定します。同じ種類IDの異なる画像を登録できます。</p>
+<fieldset id="referenceControls">
+<div class="columns"><label>種類ID（正の整数）<input id="refId" type="text" inputmode="numeric" maxlength="16"></label><label>画像差分名<input id="refVariant" type="text" maxlength="80" placeholder="例：再臨1"></label></div>
+<label>表示名（任意）<input id="refLabel" type="text" maxlength="120"></label>
+<label>参照画像<input id="refFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<div class="buttons"><button id="addRef">参照を登録</button><button id="saveLibrary">特徴量をPCに保存</button><button id="loadLibrary">保存済みを読み込む</button><button id="clearLibrary">参照・保存データを消去</button></div>
+</fieldset><p id="referenceStatus" role="status">参照画像は未登録です。</p><div id="referenceList"></div>
+<p class="muted">明示的に保存した場合のみ、種類ID・画像差分名・ファイルSHA-256・特徴量をIndexedDBに保持します。元画像は保存しません。特徴量にも元画像由来の情報が含まれます。</p></section>
+<section><h2>02　画像の切り出し・候補検索</h2><p>画像を読み込み、原画像のピクセル座標で領域を指定します。未入力なら画像全体を比較します。1行につき x,y,幅,高さ。画像端からはみ出した領域は拒否します。</p>
+<fieldset id="queryControls"><label>認識対象画像<input id="queryFile" type="file" accept="image/png,image/jpeg,image/webp"></label><p id="queryDimensions" class="muted"></p>
+<canvas id="queryCanvas" hidden aria-label="原画像プレビュー"></canvas>
+<label>切り出し座標（1画像につき最大100領域）<textarea id="cropRects" rows="4" spellcheck="false" placeholder="10,20,64,64&#10;10,100,64,64"></textarea></label>
+<label>正解データの評価区分<select id="truthSplit"><option value="holdout">最終評価（holdout）</option><option value="tuning">調整用（tuning）</option></select></label><p class="muted">精度評価を行う場合は、候補検索前に正解テンプレートを出力して、既知の種類IDを独立に記入します。空欄は未入力、nullは明示的な非対象画像です。</p><div class="buttons"><button id="truthTemplate">正解テンプレート出力</button><button id="runMatch">候補を検索</button></div></fieldset>
+<p id="queryStatus" role="status">画像を選択してください。</p>
+<div id="recognitionresult"></div></section>
+<section><h2>03　確認結果の出力</h2><p>未確認・不明はnullとして記録されます。候補を見て手動選択するか、正しい種類IDを入力します。Chaldeaの個体IDへの紐付けや更新は行いません。</p><button id="exportReview" disabled>確認結果をJSON出力</button><p id="exportStatus" role="status"></p></section>
+<footer>非公式・非営利の技術検証。第三者画像・特徴量データベース・個人情報を同梱しません。候補スコアは確率ではなく、重みは暫定設定です。 <a href="./evaluation.html">精度評価へ</a></footer>
+</main><script type="module" src="./recognition.js"></script></body></html>

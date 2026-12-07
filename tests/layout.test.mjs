@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {W,H,CONFIG,detectLayout,scaleRect,supportedAspect} from '../dist/layout-core.js';
+function artificial(screen,ys,missing=[]){
+  const data=new Uint8ClampedArray(W*H*4),c=CONFIG[screen];
+  for(let i=0;i<data.length;i+=4){data[i]=20;data[i+1]=55;data[i+2]=130;data[i+3]=255;}
+  for(const [row,y] of ys.entries())for(let col=0;col<c.cols;col++){
+    if(missing.some(([r,j])=>r===row&&j===col))continue;
+    const x=Math.floor(c.x+col*c.dx);
+    for(let yy=Math.max(c.top,y);yy<Math.min(H,y+c.h);yy++)for(let xx=x;xx<x+c.w;xx++){
+      const i=(yy*W+xx)*4;data[i]=220;data[i+1]=205;data[i+2]=160;
+    }
+  }
+  return data;
+}
+test('normal skill layout handles seven columns and lower clipped row',()=>{
+  const r=detectLayout(artificial('normal',[185,324,463,602]),'normal');
+  assert.equal(r.cells.filter(x=>x.complete).length,21);assert.equal(r.cells.filter(x=>!x.complete).length,7);
+  assert.ok(r.cells[0].regions.skills);assert.ok(!r.cells[0].regions.coinCandidate);
+  assert.ok(r.cells.filter(x=>!x.complete).every(x=>Object.keys(x.regions).length===0));
+});
+test('append and exchange eight columns, variable scroll offset',()=>{
+  for(const screen of ['append','exchange']){
+    const r=detectLayout(artificial(screen,[177,323,469,615]),screen);
+    assert.equal(r.cells.filter(x=>x.complete).length,24);assert.equal(r.cells.filter(x=>!x.complete).length,8);
+    assert.equal(Object.hasOwn(r.cells[0].regions,'coinCandidate'),screen==='append');
+  }
+});
+test('items: two columns, clipped top and bottom, separate name and count',()=>{
+  const r=detectLayout(artificial('items',[-17,124,265,406,547,688]),'items');
+  assert.equal(r.cells.filter(x=>x.complete).length,8);assert.equal(r.cells.filter(x=>!x.complete).length,4);
+  assert.ok(r.cells.filter(x=>x.complete).every(x=>x.regions.icon&&x.regions.name&&x.regions.count));
+  assert.equal(r.rows[0].start,96);
+});
+test('missing column does not invent a card if row has majority evidence',()=>{
+  const r=detectLayout(artificial('normal',[185],[[0,3]]),'normal');
+  assert.equal(r.cells.length,6);assert.ok(r.cells.every(x=>x.column!==3));
+});
+test('blank image, wrong dimensions, scaling and aspect gate',()=>{
+  assert.equal(detectLayout(artificial('normal',[]),'normal').cells.length,0);
+  assert.throws(()=>detectLayout(new Uint8ClampedArray(1),'normal'));
+  assert.equal(supportedAspect(1536,707),true);assert.equal(supportedAspect(3072,1414),true);assert.equal(supportedAspect(1920,1080),false);
+  assert.deepEqual(scaleRect({x:211,y:185,w:116,h:128},3072,1414),{x:422,y:370,w:232,h:256});
+});
+
+test('normal upper clipped row may start below the scanning boundary',()=>{
+  const a=artificial('normal',[104,243,382,521,660]);
+  // Simulate viewport masking the first ten scan lines, as in a scrolled list.
+  for(let y=160;y<170;y++)for(let x=0;x<W;x++){
+    const i=(y*W+x)*4;a[i]=20;a[i+1]=55;a[i+2]=130;
+  }
+  const r=detectLayout(a,'normal');
+  assert.equal(r.cells.filter(c=>c.complete).length,21);
+  assert.equal(r.cells.filter(c=>!c.complete).length,14);
+  assert.ok(r.rows[0].start>=160&&r.rows[0].start<=172);
+});

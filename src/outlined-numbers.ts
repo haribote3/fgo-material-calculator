@@ -1,0 +1,375 @@
+import type { Mode } from './overlap.js';
+import { LEVELS, type SkillLevel } from './skill-core.js';
+
+const profiles = {
+  normal: { slots: 3, rightInset: 12, pitch: 17.5, extra: 9, baseline: 87.5 },
+  append: { slots: 5, rightInset: 12, pitch: 18.5, extra: 9, baseline: 91 },
+} as const;
+
+type SkillLayout = Mode | 'exchange';
+export type Outline = { width: number; height: number; white: Uint8Array; gold: Uint8Array };
+export type OutlineExample = { level: SkillLevel; pixels: number[] };
+type Strip = { width: number; height: number; pixels: number[] };
+
+export function outlinedPixels(rgba: Uint8ClampedArray, width: number, height: number): Outline {
+  const values = new Uint8Array(width * height);
+  for (let i = 0; i < values.length; i++) {
+    values[i] = Math.round(.35 * rgba[i * 4] + .45 * rgba[i * 4 + 1] + .20 * rgba[i * 4 + 2]);
+  }
+  const white = new Uint8Array(values.length), gold = new Uint8Array(values.length);
+  for (let y = 4; y < height - 4; y++) for (let x = 4; x < width - 4; x++) {
+    const i = y * width + x, r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+    const yellow = r >= 149 && g >= 129 && r - b >= 55 && Math.abs(r - g) < 78;
+    const pale = Math.min(r, g, b) >= 135 && Math.max(r, g, b) - Math.min(r, g, b) < 63;
+    if (!yellow && !pale) continue;
+    let evidence = 0;
+    for (const step of [1, width, width - 1, width + 1]) {
+      let near = 255, far = 255;
+      for (let distance = 1; distance <= 4; distance++) {
+        near = Math.min(near, values[i - step * distance]);
+        far = Math.min(far, values[i + step * distance]);
+      }
+      evidence = Math.max(evidence, values[i] - Math.max(near, far));
+    }
+    if (evidence >= 54) (yellow ? gold : white)[i] = 1;
+  }
+  return { width, height, white, gold };
+}
+
+function point(mask: Outline, pixels: Uint8Array, x: number, y: number) {
+  const xx = Math.round(x), yy = Math.round(y);
+  return xx >= 0 && xx < mask.width && yy >= 0 && yy < mask.height ? pixels[yy * mask.width + xx] : 0;
+}
+
+function strip(outline: Outline, x: number, y: number, level: SkillLevel): Strip {
+  const width = level === 10 ? 20 : 11, height = 13;
+  const pixels = level > 0 && level < 10 ? outline.gold : outline.white;
+  const left = x + 5 - width + 1;
+  return {
+    width, height, pixels: Array.from({length: width * height}, (_, i) =>
+      point(outline, pixels, left + i % width, y - 6 + Math.floor(i / width))),
+  };
+}
+
+function slash(outline: Outline, x: number, y: number) {
+  let hits = 0;
+  for (let dy = -3; dy <= 3; dy++) {
+    const xx = x - dy * .53;
+    if (point(outline, outline.white, xx, y + dy) || point(outline, outline.white, xx + 1, y + dy)) hits++;
+  }
+  return hits / 7;
+}
+
+// Center strokes distinguish numerals. The outer edge often still contains portrait detail.
+function centerWeights(width: number) {
+  return Array.from({ length: width * 13 }, (_, index) => {
+    const x = index % width, y = Math.floor(index / width);
+    return x >= 2 && x < width - 2 && y >= 2 && y <= 10 ? 1 : .35;
+  });
+}
+
+const goldWeights = centerWeights(11);
+const normalTenWeights = centerWeights(20);
+
+function distance(a: number[], b: number[], weights?: readonly number[]) {
+  let union = 0, difference = 0;
+  for (let i = 0; i < a.length; i++) {
+    const weight = weights?.[i] ?? 1;
+    union += Number(!!(a[i] || b[i])) * weight;
+    difference += Number(a[i] !== b[i]) * weight;
+  }
+  return union ? difference / union : 1;
+}
+
+export function trainOutlinedRow(source: Outline, layout: SkillLayout, levels: SkillLevel[]): OutlineExample[] {
+  const mode = layout === 'exchange' ? 'append' : layout;
+  const profile = profiles[mode];
+  // The exchange screen also draws dashes, separators, and level ten in gold.
+  const outline = layout === 'exchange' ? { ...source, white: source.gold } : source;
+  if (levels.length !== profile.slots) return [];
+  let best: { examples: OutlineExample[]; score: number } | null = null;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const y = profile.baseline + dy;
+    let x = outline.width - profile.rightInset + dx, score = -.015 * (Math.abs(dx) + Math.abs(dy));
+    const examples: OutlineExample[] = [];
+    for (let i = levels.length - 1; i >= 0; i--) {
+      const level = levels[i], piece = strip(outline, x, y, level);
+      const advance = profile.pitch + (level === 10 ? profile.extra : 0);
+      if (i > 0) score += slash(outline, x - advance + profile.pitch / 2, y);
+      const ink = piece.pixels.reduce((sum, pixel) => sum + pixel, 0);
+      if (ink >= (level === 0 ? 5 : 10) && ink <= 90) {
+        examples.push({ level, pixels: piece.pixels });
+        score += .45;
+      }
+      x -= advance;
+    }
+    if (!best || score > best.score) best = { examples, score };
+  }
+  return best?.examples ?? [];
+}
+
+function visibleDash(outline: Outline, x: number, y: number, shortDash = false) {
+  for (let dy = shortDash ? -3 : -1; dy <= 3; dy++) {
+    let run = 0;
+    for (let dx = -5; dx <= 5; dx++) {
+      const xx = x + dx, yy = y + dy;
+      const stroke = point(outline, outline.white, xx, yy);
+      const above = point(outline, outline.white, xx, yy - 2);
+      const below = point(outline, outline.white, xx, yy + 2);
+      run = stroke && !above && !below ? run + 1 : 0;
+      if (run >= 5) return true;
+      if (shortDash && run === 4) {
+        for (const adjacent of [-1, 1]) {
+          let support = 0;
+          for (let i = 0; i < 4; i++) support += point(outline, outline.white, xx - i, yy + adjacent);
+          if (support >= 3) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function suggestOutlinedRow(source: Outline, layout: SkillLayout, examples: OutlineExample[]) {
+  const mode = layout === 'exchange' ? 'append' : layout;
+  const outline = layout === 'exchange' ? { ...source, white: source.gold } : source;
+  const profile = profiles[mode], known = [...new Set(examples.map((r) => r.level))].sort((a, b) => a - b);
+  type Result = { cost: number; levels: SkillLevel[]; distances: number[]; positions: number[]; y: number };
+  let best: Result | null = null;
+  if (known.length < 2) return Array<SkillLevel | null>(profile.slots).fill(null);
+  const byLevel = new Map(known.map((level) => [level, examples.filter((row) => row.level === level)]));
+  const pieces = new Map<string, number>();
+  function rankedDistance(level: SkillLevel, x: number, y: number) {
+    const key = `${level}/${x}/${y}`;
+    const cached = pieces.get(key);
+    if (cached !== undefined) return cached;
+    let best = 1;
+    const weights = level > 0 && level < 10 ? goldWeights
+      : mode === 'normal' && level === 10 ? normalTenWeights : undefined;
+    for (let shift = -1; shift <= 1; shift++) {
+      const pixels = strip(outline, x + shift, y, level).pixels;
+      for (const example of byLevel.get(level)!) {
+        best = Math.min(best, distance(pixels, example.pixels, weights) + .055 * Math.abs(shift));
+      }
+    }
+    pieces.set(key, best);
+    return best;
+  }
+
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const y = profile.baseline + dy, memo = new Map<string, Result>();
+    function solve(remaining: number, x: number): Result {
+      if (!remaining) return { cost: 0, levels: [], distances: [], positions: [], y };
+      const key = `${remaining}/${x}`, previous = memo.get(key);
+      if (previous) return previous;
+      let option: Result | null = null;
+      for (const level of known) {
+        const width = profile.pitch + (level === 10 ? profile.extra : 0);
+        const dist = rankedDistance(level, x, y);
+        const sep = remaining === 1 ? 0 : (1 - slash(outline, x - width + profile.pitch / 2, y)) * .20;
+        const left = solve(remaining - 1, x - width), cost = left.cost + dist + sep;
+        if (!option || cost < option.cost) option = {
+          cost, levels: [...left.levels, level], distances: [...left.distances, dist], positions: [...left.positions, x], y,
+        };
+      }
+      memo.set(key, option!);
+      return option!;
+    }
+    const total = solve(profile.slots, outline.width - profile.rightInset + dx);
+    total.cost += .015 * (Math.abs(dx) + Math.abs(dy));
+    if (!best || total.cost < best.cost) best = total;
+  }
+  const goldLevels = known.filter((level) => level > 0 && level < 10);
+  const goldCoverageComplete = goldLevels.length === LEVELS.length - 1;
+  const dashOutline = layout === 'exchange'
+    ? { ...source, white: Uint8Array.from(source.gold, (pixel, i) => pixel || source.white[i]) }
+    : outline;
+  return best!.levels.map((level, slot) => {
+    const match = best!.distances[slot];
+    const numeric = level > 0 && level < 10;
+    if (layout === 'exchange' && numeric && !goldCoverageComplete) {
+      // When some digits are missing, require a clean match and a clear lead over other single digits.
+      const cutoff = goldLevels.length === 1 ? .12 : .24;
+      const x = best!.positions[slot], y = best!.y;
+      if (match > cutoff || goldLevels.some((rival) =>
+        rival !== level && rankedDistance(rival, x, y) - match < .18)) return null;
+      return level;
+    }
+    // With incomplete examples, a loose match can map an unseen numeral to the nearest known level.
+    const requireCloseMatch = numeric && !goldCoverageComplete && (mode === 'normal' || level > 1);
+    if (match <= (requireCloseMatch ? .31 : .47)) return level;
+    if (level === 0) {
+      const x = best!.positions[slot], y = best!.y;
+      if (match <= .72 && visibleDash(dashOutline, x, y)) return 0;
+      if (layout === 'exchange' && match <= .82 && visibleDash(outline, x, y, true)) return 0;
+    }
+    return null;
+  });
+}
+
+const MAX_SAMPLES = 24;
+export type OutlinePack = { algorithm: 'outlined-skill-row-v1'; mode: Mode; examples: OutlineExample[] };
+
+export function emptyOutlinePack(mode: Mode): OutlinePack {
+  return { algorithm: 'outlined-skill-row-v1', mode, examples: [] };
+}
+
+export function validateOutlinePack(input: unknown, mode: Mode): OutlinePack {
+  const pack = input as OutlinePack;
+  if (!pack || pack.algorithm !== 'outlined-skill-row-v1' || pack.mode !== mode ||
+      !Array.isArray(pack.examples) || pack.examples.length > 11 * MAX_SAMPLES) {
+    throw new Error('右寄せ表示用のテンプレート形式・画面種別を確認してください');
+  }
+  const perLevel = new Map<number, number>();
+  const examples = pack.examples.map((example) => {
+    if (!example || !Number.isInteger(example.level) || example.level < 0 || example.level > 10 ||
+        !Array.isArray(example.pixels) || example.pixels.length !== (example.level === 10 ? 260 : 143) ||
+        !example.pixels.every((value) => value === 0 || value === 1)) {
+      throw new Error('右寄せ表示のテンプレートが不正です');
+    }
+    const count = (perLevel.get(example.level) ?? 0) + 1;
+    if (count > MAX_SAMPLES) throw new Error('レベルごとのテンプレート上限を超えています');
+    perLevel.set(example.level, count);
+    return { level: example.level, pixels: [...example.pixels] };
+  });
+  return { ...emptyOutlinePack(mode), examples };
+}
+
+export function addOutlineExamples(pack: OutlinePack, additions: OutlineExample[]): OutlinePack {
+  const byLevel = new Map<SkillLevel, OutlineExample[]>();
+  for (const example of [...pack.examples, ...additions]) {
+    const group = byLevel.get(example.level) ?? [];
+    if (!group.some((entry) => distance(entry.pixels, example.pixels) < .06)) group.push(example);
+    byLevel.set(example.level, group.slice(-MAX_SAMPLES));
+  }
+  return validateOutlinePack({ ...pack, examples: [...byLevel.values()].flat() }, pack.mode);
+}
+
+type CoinExample = { char: string; pixels: number[] };
+export type OutlineCoinPack = { algorithm: 'outlined-coin-v1'; examples: CoinExample[] };
+export const emptyOutlineCoins = (): OutlineCoinPack => ({ algorithm: 'outlined-coin-v1', examples: [] });
+
+export function validateOutlineCoins(input: unknown): OutlineCoinPack {
+  const pack = input as OutlineCoinPack;
+  if (!pack || pack.algorithm !== 'outlined-coin-v1' || !Array.isArray(pack.examples) || pack.examples.length > 11 * MAX_SAMPLES) {
+    throw new Error('右寄せコイン用テンプレートの形式を確認してください');
+  }
+  const examples = pack.examples.map((example) => {
+    if (!example || typeof example.char !== 'string' || !/^[0-9,]$/.test(example.char) ||
+        !Array.isArray(example.pixels) || example.pixels.length !== 168 ||
+        !example.pixels.every((value) => value === 0 || value === 1)) {
+      throw new Error('右寄せコイン用の文字テンプレートが不正です');
+    }
+    return { char: example.char, pixels: [...example.pixels] };
+  });
+  return { ...emptyOutlineCoins(), examples };
+}
+
+export function addOutlinedCoins(pack: OutlineCoinPack, additions: CoinExample[]) {
+  const groups = new Map<string, CoinExample[]>();
+  for (const example of [...pack.examples, ...additions]) {
+    const group = groups.get(example.char) ?? [];
+    if (!group.some((other) => distance(other.pixels, example.pixels) < .07)) group.push(example);
+    groups.set(example.char, group.slice(-MAX_SAMPLES));
+  }
+  return validateOutlineCoins({ ...pack, examples: [...groups.values()].flat() });
+}
+
+function coinStrip(outline: Outline, x: number, y: number) {
+  return Array.from({ length: 168 }, (_, i) => point(outline, outline.white, x - 5 + i % 12, y - 6 + Math.floor(i / 12)));
+}
+
+function coinAnchor(outline: Outline) {
+  return outline.width - 16;
+}
+
+function coinAdvance(char: string) {
+  return char === ',' ? 5 : 10.5;
+}
+
+export function trainOutlinedCoins(outline: Outline, text: string): CoinExample[] {
+  if (!/^(?:0|[1-9]\d{0,2}(?:,\d{3})*)$/.test(text) || text.length > 6) return [];
+  const examples: CoinExample[] = [];
+  let x = coinAnchor(outline);
+  for (const char of [...text].reverse()) {
+    const pixels = coinStrip(outline, x, 109);
+    const ink = pixels.reduce((sum, value) => sum + value, 0);
+    if (ink >= 8 && ink <= 122) examples.push({ char, pixels });
+    x -= coinAdvance(char);
+  }
+  return examples;
+}
+
+function coinDistance(a: number[], b: number[]) {
+  let union = 0, difference = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = i % 12, y = Math.floor(i / 12);
+    // The outer edge can contain strokes from adjacent digits or portrait lettering.
+    const weight = x >= 2 && x <= 9 && y >= 2 && y <= 11 ? 1 : .2;
+    union += Number(!!(a[i] || b[i])) * weight;
+    difference += Number(a[i] !== b[i]) * weight;
+  }
+  return union ? difference / union : 1;
+}
+
+export function suggestOutlinedCoins(outline: Outline, pack: OutlineCoinPack, leftEdge = 59) {
+  const known = [...new Set(pack.examples.map((sample) => sample.char))];
+  if ([...'0123456789'].some((digit) => !known.includes(digit))) return null;
+  const byChar = new Map(known.map((char) => [char, pack.examples.filter((example) => example.char === char)]));
+  const candidates = new Map<string, number>();
+  const samples = new Map<number, number[]>();
+  function scoresAt(x: number, y: number) {
+    const key = Math.round(x) + y * outline.width;
+    const cached = samples.get(key);
+    if (cached) return cached;
+    const pixels = coinStrip(outline, x, y);
+    const scores = known.map((char) => {
+      let best = 1;
+      for (const example of byChar.get(char)!) best = Math.min(best, coinDistance(pixels, example.pixels));
+      return best;
+    });
+    samples.set(key, scores);
+    return scores;
+  }
+
+  function rankCoins(x: number, y: number, allowComma: boolean) {
+    const scores = known.map(() => 1);
+    for (let shift = -2; shift <= 2; shift++) for (let shiftY = -1; shiftY <= 1; shiftY++) {
+      const penalty = .045 * (Math.abs(shift) + Math.abs(shiftY));
+      const measured = scoresAt(x + shift, y + shiftY);
+      for (let i = 0; i < scores.length; i++) scores[i] = Math.min(scores[i], measured[i] + penalty);
+    }
+    return known.map((char, i) => ({ char, best: scores[i] }))
+      .filter(({ char }) => allowComma || char !== ',')
+      .sort((a, b) => a.best - b.best);
+  }
+
+  for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
+    let text = '', cost = 0, x = coinAnchor(outline) + dx;
+    while (x >= leftEdge) {
+      const [best, second] = rankCoins(x, 109 + dy, text !== '');
+      if (best.best > .52) {
+        // Ink in the unrecognized position can be a leading digit, so do not return a suffix.
+        let ink = 0;
+        for (let yy = -4; yy <= 4; yy++) for (let xx = -4; xx < 4; xx++) {
+          ink += point(outline, outline.white, x + xx, 109 + dy + yy);
+        }
+        if (ink > 20) text = '';
+        break;
+      }
+      if (second.best - best.best < .035) { text = ''; break; }
+      text = best.char + text;
+      cost += best.best;
+      x -= coinAdvance(best.char);
+    }
+    // A lone rightmost match can be a suffix of a value with unreadable leading digits.
+    if (text.length < 2 || !/^[1-9]\d{0,2}(?:,\d{3})*$/.test(text)) continue;
+    const quality = cost / text.length + .03 * (Math.abs(dx) + Math.abs(dy));
+    if (quality > .425) continue;
+    const score = quality - .07 * text.length;
+    candidates.set(text, Math.min(candidates.get(text) ?? Infinity, score));
+  }
+  const [best, second] = [...candidates].sort((a, b) => a[1] - b[1]);
+  const margin = best && second && best[0].length > second[0].length && best[0].endsWith(second[0]) ? .035 : .055;
+  return best && (!second || second[1] - best[1] >= margin) ? best[0] : null;
+}
