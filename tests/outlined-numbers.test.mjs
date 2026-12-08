@@ -118,6 +118,25 @@ test('a corrected label replaces the earlier label for the identical digit crop'
   assert.deepEqual(corrected.examples, [digit]);
 });
 
+test('an isolated center dash remains readable against a bright append card', () => {
+  const query = mask([null, null, null, null, null], 0, 0, 'append');
+  const mark = (x, y) => { query.white[y * query.width + Math.round(x)] = 1; };
+  for (let slot = 0; slot < 5; slot++) {
+    const x = query.width - 12 - 18.5 * slot;
+    for (let dx = -2; dx <= 3; dx++) mark(x + dx, 91);
+  }
+  for (let x = 68; x <= 78; x++) for (const y of [85, 86, 94, 95, 96, 97]) mark(x, y);
+  for (let y = 87; y <= 95; y++) mark(68, y);
+  const dash = (left, size) => ({level:0, pixels:Array.from({length:143}, (_, i) =>
+    Number(i >= 66 + left && i < 66 + left + size))});
+  const nine = trainOutlinedRow(mask([9, 0, 0, 0, 0], 0, 0, 'append'), 'append', [9, 0, 0, 0, 0])
+    .find(example => example.level === 9);
+  const examples = [dash(3, 5), dash(2, 6), nine];
+  assert.deepEqual(suggestOutlinedRow(query, 'append', examples), [0, 0, 0, 0, 0]);
+  query.white.fill(0, 91 * query.width + 71, 91 * query.width + 77);
+  assert.deepEqual(suggestOutlinedRow(query, 'append', examples), [0, 0, null, 0, 0]);
+});
+
 test('exchange matches gold dashes and tens using append examples while leaving blank slots unknown', () => {
   const levels = [0, 10, 9, 0, 0];
   const sample = mask(levels, 0, 0, 'append');

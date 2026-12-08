@@ -162,6 +162,31 @@ function visibleDash(outline: Outline, x: number, y: number, shortDash = false) 
   return false;
 }
 
+function isolatedAppendDash(outline: Outline, x: number, y: number) {
+  for (let dy = -1; dy <= 1; dy++) for (let start = -3; start <= 0; start++) {
+    let stroke = 0, clear = 0;
+    for (let dx = start; dx < start + 5; dx++) {
+      stroke += point(outline, outline.white, x + dx, y + dy);
+      if (!point(outline, outline.white, x + dx, y + dy - 2) &&
+          !point(outline, outline.white, x + dx, y + dy + 2)) clear++;
+    }
+    if (stroke === 5 && clear >= 4) return true;
+  }
+  return false;
+}
+
+function visibleAppendOne(outline: Outline, x: number, y: number) {
+  const ink = (dx: number, dy: number) => point(outline, outline.gold, x + dx, y + dy);
+  return [0, 1].some(stem => {
+    let upright = 0, gap = 0;
+    for (let dy = -3; dy <= 4; dy++) {
+      upright += ink(stem, dy);
+      gap += Number(!ink(stem + 2, dy));
+    }
+    return upright >= 7 && gap >= 5 && [-4, -3].some(top => ink(stem - 2, top) && ink(stem - 1, top));
+  });
+}
+
 function visibleTen(outline: Outline, x: number, y: number) {
   return [-1, 0, 1].some(shift => {
     const {pixels, width} = strip(outline, x + shift, y, 10);
@@ -240,7 +265,7 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
   const dashOutline = layout === 'exchange'
     ? { ...source, white: Uint8Array.from(source.gold, (pixel, i) => pixel || source.white[i]) }
     : outline;
-  return best!.levels.map((level, slot) => {
+  const read = best!.levels.map((level, slot) => {
     const match = best!.distances[slot];
     const numeric = level > 0 && level < 10;
     if (layout === 'exchange' && numeric && !goldCoverageComplete) {
@@ -267,6 +292,18 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     }
     return null;
   });
+  const missing = read.indexOf(null);
+  if (layout === 'append' && missing >= 0 && missing === read.lastIndexOf(null)) {
+    const {levels, distances, positions, y} = best!;
+    const level = levels[missing], match = distances[missing], x = positions[missing];
+    // Nearby slots establish the baseline. Check the missing glyph itself before retaining a match.
+    if (read.every(value => value === null || value === level)) {
+      if (level === 0 && match <= .86 && isolatedAppendDash(outline, x, y)) read[missing] = 0;
+      if (level === 1 && match <= .53 && visibleAppendOne(outline, x, y) &&
+          goldLevels.every(rival => rival === 1 || rankedDistance(rival, x, y) >= match + .09)) read[missing] = 1;
+    }
+  }
+  return read;
 }
 
 const MAX_SAMPLES = 24;
