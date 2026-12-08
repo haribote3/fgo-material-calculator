@@ -222,28 +222,43 @@ function genericSkillTemplates() {
   skillFontExamples = examples;
   return examples;
 }
-let normalSkillFontExamples: OutlinePack['examples'] | undefined;
-function fallbackSkillTemplates(screen: SkillScreen) {
-  const common = genericSkillTemplates();
-  if (screen !== 'normal') return common;
-  if (!normalSkillFontExamples) {
-    // The game's outlined "1" has an angled top and no foot. Platform fonts can add a wide foot.
-    const ctx = canvas(20, 13);
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2.5;
+function normalSkillGlyph(level: 1 | 9 | 10, thickness: number): OutlinePack['examples'][number] {
+  const width = level === 10 ? 20 : 11;
+  const ctx = canvas(width, 13);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = thickness;
+  // The outlined "1" has an angled top and a straight stem with no foot.
+  if (level !== 9) {
     ctx.beginPath();
     ctx.moveTo(3, 4);
     ctx.lineTo(6.5, 2);
     ctx.lineTo(6.5, 11);
     ctx.stroke();
+  }
+  if (level === 10) {
     ctx.beginPath();
     ctx.ellipse(14, 6, 3, 4.5, 0, 0, Math.PI * 2);
     ctx.stroke();
-    const rgba = ctx.getImageData(0, 0, 20, 13).data;
-    normalSkillFontExamples = [...common, {
-      level: 10, pixels: Array.from({length: 260}, (_, i) => rgba[i * 4 + 3] >= 160 ? 1 : 0),
-    }];
   }
+  if (level === 9) {
+    ctx.beginPath();
+    ctx.ellipse(5.4, 4.6, 2.6, 2.8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(8, 4.7);
+    ctx.bezierCurveTo(8.1, 8.8, 7.1, 11.5, 3.8, 10.2);
+    ctx.stroke();
+  }
+  const pixels = ctx.getImageData(0, 0, width, 13).data;
+  return {level, pixels: Array.from({length: width * 13}, (_, i) => pixels[i * 4 + 3] >= 160 ? 1 : 0)};
+}
+
+let normalSkillFontExamples: OutlinePack['examples'] | undefined;
+function fallbackSkillTemplates(screen: SkillScreen) {
+  const common = genericSkillTemplates();
+  if (screen !== 'normal') return common;
+  normalSkillFontExamples ??= [...common, normalSkillGlyph(1, 1.8), normalSkillGlyph(1, 2.6),
+    normalSkillGlyph(9, 2.1), normalSkillGlyph(10, 2.5)];
   return normalSkillFontExamples;
 }
 export function suggestServantIdentity(row: Reading, pack: Learning) {

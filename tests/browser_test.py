@@ -916,7 +916,7 @@ try:
         expect(locked_card.get_by_alt_text('スクショのスキルレベル')).to_be_visible()
         expect(verification.locator('.audit-card').last.get_by_label('スキル1')).to_have_value('')
         assert verification.evaluate('document.documentElement.scrollWidth===innerWidth')
-        # A footless Lv.10 and an empty card use the built-in templates on the default review page.
+        # Built-in templates distinguish the footless numerals, a dash, and background on the default review page.
         ten_grid=verification.evaluate("""() => {
             const canvas = document.createElement('canvas');
             canvas.width=1536; canvas.height=707;
@@ -927,6 +927,19 @@ try:
                 ctx.fillStyle='#a9a4de'; ctx.fillRect(x,190,116,125);
                 ctx.fillStyle='#172039'; ctx.fillRect(x+4,195,108,115);
                 if (col===6) continue;
+                if (col===1) {
+                    ctx.strokeStyle='#fff'; ctx.lineWidth=1.8;
+                    for (const slash of [x+78,x+95]) {
+                        ctx.beginPath(); ctx.moveTo(slash-2,278); ctx.lineTo(slash+2,268); ctx.stroke();
+                    }
+                    ctx.strokeStyle='#ffe341';
+                    ctx.beginPath(); ctx.moveTo(x+67,270.5); ctx.lineTo(x+70,267.5);
+                    ctx.lineTo(x+70,277.5); ctx.stroke();
+                    ctx.beginPath(); ctx.ellipse(x+86.5,270.5,2.6,2.7,0,0,Math.PI*2); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(x+89,270.5); ctx.quadraticCurveTo(x+90,279,x+84.5,277); ctx.stroke();
+                    ctx.fillStyle='#fff'; ctx.fillRect(x+101,271,5,2);
+                    continue;
+                }
                 ctx.fillStyle='#fff'; ctx.strokeStyle='#fff'; ctx.lineWidth=2;
                 for (const center of [x+51, x+77, x+104]) {
                     ctx.beginPath();
@@ -941,6 +954,10 @@ try:
                     ctx.ellipse(center,272.5,3.3,4.5,0,0,Math.PI*2);
                     ctx.stroke();
                 }
+                if (col===2) {
+                    ctx.fillRect(x+64,272,4,10);
+                    ctx.fillRect(x+72,272,2,8);
+                }
                 for (const slash of [x+60,x+86]) {
                     ctx.beginPath();ctx.moveTo(slash-2,278);ctx.lineTo(slash+2,268);ctx.stroke();
                 }
@@ -948,12 +965,14 @@ try:
             return canvas.toDataURL().split(',')[1];
         }""")
         verification.locator('#auditScreenshots').set_input_files({
-            'name':'footless-ten.png','mimeType':'image/png','buffer':base64.b64decode(ten_grid)
+            'name':'normal-numerals.png','mimeType':'image/png','buffer':base64.b64decode(ten_grid)
         })
         expect(verification.locator('#auditScreen')).to_have_value('normal')
         expect(verification.locator('.audit-card')).to_have_count(7)
-        for slot in range(1,4):
+        for slot,value in enumerate(['1','9','－'],1):
             expect(verification.locator('.audit-card').first.get_by_label(f'スキル{slot}')).to_have_value('10')
+            expect(verification.locator('.audit-card').nth(1).get_by_label(f'スキル{slot}')).to_have_value(value)
+            expect(verification.locator('.audit-card').nth(2).get_by_label(f'スキル{slot}')).to_have_value('10')
             expect(verification.locator('.audit-card').last.get_by_label(f'スキル{slot}')).to_have_value('')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external

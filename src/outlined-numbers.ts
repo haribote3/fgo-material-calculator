@@ -130,6 +130,22 @@ function visibleDash(outline: Outline, x: number, y: number, shortDash = false) 
   return false;
 }
 
+function visibleNormalTen(outline: Outline, x: number, y: number) {
+  return [-1, 0, 1].some(shift => {
+    const {pixels, width} = strip(outline, x + shift, y, 10);
+    const ink = (row: number, start: number, end: number) =>
+      pixels.slice(row * width + start, row * width + end).reduce((total, value) => total + value, 0);
+    const stem = [5, 6, 7, 8].some(column =>
+      [3, 4, 5, 6, 7, 8, 9, 10].filter(row => pixels[row * width + column]).length >= 7);
+    const hook = [2, 3, 4].some(row => ink(row, 3, 6) >= 2);
+    const top = [1, 2, 3].some(row => ink(row, 12, 17) >= 3);
+    const bottom = [8, 9, 10, 11].some(row => ink(row, 12, 17) >= 3);
+    const hole = [3, 4, 5, 6, 7, 8].filter(row => ink(row, 10, 13) && ink(row, 16, 19) &&
+      ink(row, 13, 16) <= 1).length >= 4;
+    return stem && hook && top && bottom && hole;
+  });
+}
+
 export function suggestOutlinedRow(source: Outline, layout: SkillLayout, examples: OutlineExample[]) {
   const mode = layout === 'exchange' ? 'append' : layout;
   const outline = layout === 'exchange' ? { ...source, white: source.gold } : source;
@@ -198,9 +214,14 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     // With incomplete examples, a loose match can map an unseen numeral to the nearest known level.
     const requireCloseMatch = numeric && !goldCoverageComplete && (mode === 'normal' || level > 1);
     if (match <= (requireCloseMatch ? .31 : .47)) return level;
+    // A clear stem and the enclosed zero can survive light portrait art around a white Lv.10.
+    if (layout === 'normal' && level === 10 && match <= .62 &&
+        visibleNormalTen(outline, best!.positions[slot], best!.y)) return 10;
     if (level === 0) {
       const x = best!.positions[slot], y = best!.y;
       if (match <= .72 && visibleDash(dashOutline, x, y)) return 0;
+      if (layout === 'normal' && match <= .8 && byLevel.has(10) && rankedDistance(10, x, y) - match >= .08 &&
+          visibleDash(dashOutline, x, y)) return 0;
       if (layout === 'exchange' && match <= .82 && visibleDash(outline, x, y, true)) return 0;
     }
     return null;
