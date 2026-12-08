@@ -25,8 +25,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install playwright==1.57.0
-      - run: python -m playwright install --with-deps chromium
-      - run: python tests/browser_test.py
+      - name: Run browser tests in Chrome
+        run: |
+          browser_path=$(command -v google-chrome)
+          CHROMIUM_PATH="$browser_path" python tests/browser_test.py
       - uses: actions/upload-artifact@v4
         with:
           name: poc-static-build
