@@ -20,3 +20,5 @@ fgo-verified-skill-batch*.json
 fgo-verified-stock-batch*.json
 fgo-count-templates*.json
 fgo-verified-item-stock*.json
+fgo-skill-truth*.json
+fgo-skill-predictions*.json

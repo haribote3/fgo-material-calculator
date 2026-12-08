@@ -14,6 +14,7 @@ export type Reading = {
   sha: string;
   row: number;
   column: number;
+  bounds?: Rect;
   preview: string;
   code: string;
   values: (SkillLevel | null)[];
@@ -34,6 +35,7 @@ export type Reading = {
   candidateIds?: string[];
   outline?: Outline;
   outlineScreen?: SkillScreen;
+  readLevels?: (SkillLevel | null)[];
 });
 export type Capture = {
   file: File;
@@ -263,10 +265,9 @@ export function suggestReading(row: Reading, pack: Learning) {
     const alternate = row.screen === 'append' ? read('exchange') : [];
     const preferExchange = alternate.filter(value => value !== null).length > primary.filter(value => value !== null).length;
     row.outlineScreen = preferExchange ? 'exchange' : row.screen;
-    row.values = row.values.map((value, i) => {
-      const candidate = value ?? (preferExchange ? alternate[i] : primary[i]) ?? null;
-      return candidate === 0 ? 1 : candidate;
-    });
+    row.readLevels = row.values.map((value, i) =>
+      row.readLevels?.[i] ?? value ?? (preferExchange ? alternate[i] : primary[i]) ?? null);
+    row.values = row.readLevels.map(candidate => candidate === 0 ? 1 : candidate);
   }
 }
 function detectFrame(pixels: Uint8ClampedArray, requested?: Screen) {
@@ -316,7 +317,7 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
     for (const cell of layout.cells.filter(cell => cell.complete)) {
       const {row, column, card, regions} = cell;
       const entry = {
-        key: `${sha}:${row}:${column}`, source: file.name, sha, row, column,
+        key: `${sha}:${row}:${column}`, source: file.name, sha, row, column, bounds: card,
         preview: crop(ctx.canvas, card).toDataURL('image/png'), code: '', count: null, verified: false,
       };
       let reading: Reading;

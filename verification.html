@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src https://api.atlasacademy.io; base-uri 'none'; form-action 'none'">
+  <title>スクショ認識の検証 | FGOスキル素材計算</title>
+  <link rel="stylesheet" href="./app.css">
+  <link rel="stylesheet" href="./verification.css">
+</head>
+<body>
+  <header class="app-bar"><a class="brand" href="./index.html">FGOスキル素材計算</a></header>
+  <main class="verification">
+    <div class="heading"><h1>スクショ認識の検証</h1></div>
+    <div class="panel audit-inputs">
+      <label class="label-wrap"><span>通常・アペンドのスクショ</span><input id="auditScreenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+      <div class="row-actions">
+        <button id="auditTruthPick" class="secondary" type="button">正解JSONを読み込む</button>
+        <input id="auditTruthIn" type="file" accept=".json,application/json" hidden>
+        <button id="auditRefPick" class="secondary" type="button">顔の識別JSONを読み込む</button>
+        <input id="auditRefs" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="auditStatus" class="status" role="status"></p>
+    </div>
+    <section id="auditReview" aria-label="カードごとの正解" hidden>
+      <div class="panel audit-settings">
+        <label class="label-wrap"><span>確認するスクショ</span><select id="auditCapture"></select></label>
+        <label class="label-wrap"><span>正解の画面種別</span><select id="auditScreen">
+          <option value="">選んでください</option><option value="normal">通常スキル</option>
+          <option value="append">アペンドスキル</option><option value="exchange">アペンド切り替え</option>
+        </select></label>
+        <label class="label-wrap"><span>評価区分</span><select id="auditSplit"><option value="holdout">最終評価用</option><option value="tuning">調整用</option></select></label>
+        <label class="label-wrap"><span>検出されなかったカード数</span><input id="auditMissed" type="number" inputmode="numeric" min="0" max="100" step="1" value="0"></label>
+        <div class="row-actions">
+          <label><input id="auditShowRead" type="checkbox">認識結果を表示</label>
+          <button id="auditRetry" type="button" class="quiet">選んだ画面種別で再解析</button>
+        </div>
+        <details class="audit-original"><summary>スクショ全体を表示</summary><img id="auditPreview" alt="取り込んだスクリーンショット"></details>
+      </div>
+      <p id="auditDetection" class="status" role="status"></p>
+      <p class="status">精度を測るときは、認識結果を表示する前に正解を入力してください。</p>
+      <div id="auditCards" class="audit-cards"></div>
+      <datalist id="auditNames"></datalist>
+    </section>
+    <section class="panel audit-summary" aria-labelledby="auditSummaryTitle">
+      <h2 id="auditSummaryTitle">正解との比較</h2>
+      <div id="auditSummary"></div>
+      <div class="row-actions">
+        <button id="auditTruthOut" type="button" class="secondary" disabled>正解JSONを書き出す</button>
+        <button id="auditReportOut" type="button" class="secondary" disabled>認識結果JSONを書き出す</button>
+        <button id="auditSummaryOut" type="button" class="quiet" disabled>集計JSONを書き出す</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./verification.js"></script>
+</body>
+</html>

@@ -773,6 +773,50 @@ try:
             app.locator('#servantRefsOut').click()
         saved_icon=json.loads(imported_face.value.path().read_bytes())['centered'][0]
         assert saved_icon['id']=='268' and saved_icon['variant'].startswith('face-icon:')
+
+        # Dedicated verification page: input independent answers, export, then resume with the same files.
+        verification=workflow.new_page()
+        verification.on('pageerror',lambda e:errors.append(str(e)))
+        verification.set_viewport_size({'width':375,'height':812})
+        verification.goto(origin+'/dist/verification.html')
+        verification.locator('#auditScreenshots').set_input_files([synthetic,plain])
+        expect(verification.locator('#auditStatus')).to_contain_text('2枚を追加')
+        expect(verification.locator('#auditDetection')).to_contain_text('通常スキルのカード')
+        expect(verification.locator('.audit-readout')).to_have_count(0)
+        verification.locator('#auditScreen').select_option('normal')
+        card=verification.locator('.audit-card').first
+        card.get_by_label('正解のサーヴァント').fill('268')
+        card.get_by_label('正解 1枠目').select_option('0')
+        card.get_by_label('正解 2枠目').select_option('10')
+        verification.locator('#auditShowRead').check()
+        expect(verification.locator('.audit-readout').first).to_contain_text('認識結果')
+        assert verification.evaluate('document.documentElement.scrollWidth===innerWidth')
+        with verification.expect_download() as exported_truth:
+            verification.locator('#auditTruthOut').click()
+        original_truth=exported_truth.value.path().read_bytes()
+        truth_row=json.loads(original_truth)['images'][0]['cards'][0]
+        assert truth_row['servant']=='268' and truth_row['levels']==[0,10,None]
+        assert b'data:image' not in original_truth and b'cards.png' not in original_truth
+        with verification.expect_download() as exported_report:
+            verification.locator('#auditReportOut').click()
+        results=json.loads(exported_report.value.path().read_bytes())
+        assert len(results['images'])==2 and results['images'][0]['cards'][0]['servant'] is None
+        with verification.expect_download() as exported_summary:
+            verification.locator('#auditSummaryOut').click()
+        summary_export=json.loads(exported_summary.value.path().read_bytes())
+        assert summary_export['splits']['holdout']['servant']['blank']==1
+        verification.reload()
+        verification.locator('#auditTruthIn').set_input_files({'name':'truth.json','mimeType':'application/json','buffer':original_truth})
+        expect(verification.locator('#auditStatus')).to_contain_text('1枚分')
+        verification.locator('#auditScreenshots').set_input_files(synthetic)
+        expect(verification.locator('.audit-card').first.get_by_label('正解 1枠目')).to_have_value('0')
+        expect(verification.locator('.audit-card').first.get_by_label('正解 2枠目')).to_have_value('10')
+        verification.locator('#auditScreenshots').set_input_files(sample)
+        expect(verification.locator('#auditCapture option')).to_have_count(2)
+        verification.locator('#auditScreen').select_option('append')
+        verification.locator('#auditRetry').click()
+        expect(verification.locator('#auditDetection')).to_contain_text('画面種別を指定して再解析済み')
+        expect(verification.locator('.audit-card').first.get_by_label('正解 5枠目')).to_be_enabled()
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors

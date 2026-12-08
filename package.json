@@ -7,7 +7,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node build.mjs",
     "preview": "node local-trial/serve.mjs",
-    "test": "npm run build && node --test tests/*.test.mjs"
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "evaluate:skills": "node scripts/evaluate-skills.mjs"
   },
   "devDependencies": {
     "typescript": "5.8.3"
