@@ -12,12 +12,15 @@ export type Cell={row:number;column:number;complete:boolean;card:Rect;regions:Re
 export type Layout={screen:Screen;rows:{start:number;end:number;complete:boolean;detectedColumns:number}[];cells:Cell[];warnings:string[]};
 const median=(a:number[])=>{a.sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2;};
 const box=(x:number,y:number,w:number,h:number):Rect=>({x,y,w,h});
+function horizontalEdge(rgba: Uint8ClampedArray, y: number, x: number) {
+  const a = (y * W + x) * 4, b = a + 4;
+  return (Math.abs(rgba[a] - rgba[b]) + Math.abs(rgba[a + 1] - rgba[b + 1]) + Math.abs(rgba[a + 2] - rgba[b + 2])) / 3;
+}
 export function detectLayout(rgba:Uint8ClampedArray,screen:Screen,large=false):Layout{
   if(rgba.length!==W*H*4||!Object.hasOwn(CONFIG,screen))throw new Error('Unsupported screen or normalized image');
   const base=CONFIG[screen],c=large && screen==='normal'?NORMAL_LARGE:base;
   const xs=Array.from({length:c.cols},(_,i)=>Math.floor(c.x+i*c.dx));
-  const edge=(y:number,x:number)=>{const a=(y*W+x)*4,b=a+4;return (Math.abs(rgba[a]-rgba[b])+Math.abs(rgba[a+1]-rgba[b+1])+Math.abs(rgba[a+2]-rgba[b+2]))/3;};
-  const maxEdge=(y:number,start:number)=>{let v=0;for(let x=start;x<start+7;x++)v=Math.max(v,edge(y,x));return v;};
+  const maxEdge=(y:number,start:number)=>{let v=0;for(let x=start;x<start+7;x++)v=Math.max(v,horizontalEdge(rgba,y,x));return v;};
   const columnScores=xs.map(x=>Array.from({length:H},(_,y)=>[maxEdge(y,x-3),maxEdge(y,x+c.w-4)]));
   const profile=Array.from({length:H},(_,y)=>median(columnScores.flatMap(v=>v[y])));
   const smooth=profile.map((_,y)=>{let s=0;for(let d=-2;d<=2;d++)s+=profile[y+d]??0;return s/5;});
@@ -72,6 +75,53 @@ export function detectLayout(rgba:Uint8ClampedArray,screen:Screen,large=false):L
   warnings.push('Prototype: manual screen selection, fixed horizontal grid, no automatic identity/number confirmation. Sparse last rows may be missed.');
   return {screen,rows,cells,warnings};
 }
+
+function layoutScore(layout: Layout) {
+  const complete = layout.cells.filter(cell => cell.complete).length;
+  if (!complete) return 0;
+  const rows = layout.rows.filter(row => row.complete).length;
+  const irregularSpacing = layout.warnings.filter(warning => warning.startsWith('Unexpected')).length;
+  return 2 * rows + 2 * complete / CONFIG[layout.screen].cols - irregularSpacing;
+}
+
+function borderStrength(rgba: Uint8ClampedArray, layout: Layout) {
+  const cards = layout.cells.filter(cell => cell.complete);
+  let strength = 0;
+  for (const {card} of cards) {
+    for (const edge of [card.x, card.x + card.w - 1]) {
+      let best = 0;
+      for (let x = edge - 3; x <= edge + 3; x++) {
+        let contrast = 0, samples = 0;
+        for (let y = card.y + 14; y < card.y + card.h - 14; y += 2) {
+          contrast += Math.max(horizontalEdge(rgba, y, x - 1), horizontalEdge(rgba, y, x), horizontalEdge(rgba, y, x + 1));
+          samples++;
+        }
+        best = Math.max(best, contrast / samples);
+      }
+      strength += best;
+    }
+  }
+  return strength / (2 * cards.length);
+}
+
+export function detectScreenLayout(rgba: Uint8ClampedArray, requested?: Screen): Layout | undefined {
+  const normal = [detectLayout(rgba, 'normal'), detectLayout(rgba, 'normal', true)]
+    .sort((a, b) => layoutScore(b) - layoutScore(a))[0];
+  const layouts = [normal, detectLayout(rgba, 'append'), detectLayout(rgba, 'items')];
+  if (requested === 'exchange') return {...layouts[1], screen: requested};
+  if (requested) return layouts.find(layout => layout.screen === requested);
+
+  const ranked = layouts.map(layout => ({layout, score: layoutScore(layout)})).sort((a, b) => b.score - a.score);
+  const best = ranked[0];
+  if (best.score <= 0) return;
+  const close = ranked.filter(({score}) => score > 0 && best.score - score < .9);
+  if (close.length === 1) return best.layout;
+  // A grid can leave enough edges to resemble another layout. True cards have stronger continuous side borders.
+  const [first, second] = close.map(({layout}) => ({layout, strength: borderStrength(rgba, layout)}))
+    .sort((a, b) => b.strength - a.strength);
+  if (first.strength >= 32 && first.strength - second.strength >= 12) return first.layout;
+}
+
 export function scaleRect(r:Rect,width:number,height:number):Rect{
   const x=Math.round(r.x*width/W),y=Math.round(r.y*height/H),right=Math.round((r.x+r.w)*width/W),bottom=Math.round((r.y+r.h)*height/H);
   return box(x,y,right-x,bottom-y);

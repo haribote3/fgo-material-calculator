@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {W,H,CONFIG,detectLayout,scaleRect,supportedAspect} from '../dist/layout-core.js';
+import {W,H,CONFIG,detectLayout,detectScreenLayout,scaleRect,supportedAspect} from '../dist/layout-core.js';
 function artificial(screen,ys,missing=[]){
   const data=new Uint8ClampedArray(W*H*4),c=CONFIG[screen];
   for(let i=0;i<data.length;i+=4){data[i]=20;data[i+1]=55;data[i+2]=130;data[i+3]=255;}
@@ -18,6 +18,24 @@ test('normal skill layout handles seven columns and lower clipped row',()=>{
   assert.equal(r.cells.filter(x=>x.complete).length,21);assert.equal(r.cells.filter(x=>!x.complete).length,7);
   assert.ok(r.cells[0].regions.skills);assert.ok(!r.cells[0].regions.coinCandidate);
   assert.ok(r.cells.filter(x=>!x.complete).every(x=>Object.keys(x.regions).length===0));
+});
+test('continuous card borders resolve a skill grid with misleading material-list edges', () => {
+  const starts = [185, 324, 463];
+  const data = artificial('normal', starts);
+  const {x, dx, w} = CONFIG.items;
+  for (const top of starts) {
+    for (const edge of [x, x + w, x + dx, x + dx + w]) {
+      for (let y = top; y < top + CONFIG.normal.h; y++) {
+        for (let px = edge; px < edge + 2; px++) {
+          const offset = (y * W + px) * 4;
+          for (let channel = 0; channel < 3; channel++) data[offset + channel] -= 25;
+        }
+      }
+    }
+  }
+  assert.equal(detectLayout(data, 'items').cells.filter(cell => cell.complete).length, 6);
+  assert.equal(detectScreenLayout(data)?.screen, 'normal');
+  assert.equal(detectScreenLayout(data, 'items')?.screen, 'items');
 });
 test('append and exchange eight columns, variable scroll offset',()=>{
   for(const screen of ['append','exchange']){

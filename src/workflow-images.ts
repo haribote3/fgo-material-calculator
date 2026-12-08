@@ -1,4 +1,4 @@
-import { CONFIG, detectLayout, H, W, type Layout, type Screen } from './layout-core.js';
+import { CONFIG, detectScreenLayout, H, W, type Screen } from './layout-core.js';
 import { addLocalReference, imageDigest, localImageFeature } from './local-references.js';
 import { featureDistances, isId, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
 import { atlasPortraitRegion, FACE_VARIANT_PREFIX, emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
@@ -141,14 +141,6 @@ function itemNamePreview(source: ImageBitmap, rect: Rect) {
   padded.drawImage(image, left, top, right - left, bottom - top, 12, 12, right - left, bottom - top);
   return padded.canvas.toDataURL('image/png');
 }
-function layoutScore(layout: Layout) {
-  const complete = layout.cells.filter(cell => cell.complete);
-  if (!complete.length)
-    return 0;
-  const rows = layout.rows.filter(row => row.complete);
-  const columns = layout.screen === 'normal' ? 7 : layout.screen === 'items' ? 2 : 8;
-  return 2 * rows.length + 2 * complete.length / columns - layout.warnings.filter(warning => warning.startsWith('Unexpected')).length;
-}
 function itemMatch(query: Feature, references: Reference[]) {
   const scores = new Map<string, number>();
   for (const ref of references) {
@@ -230,6 +222,30 @@ function genericSkillTemplates() {
   skillFontExamples = examples;
   return examples;
 }
+let normalSkillFontExamples: OutlinePack['examples'] | undefined;
+function fallbackSkillTemplates(screen: SkillScreen) {
+  const common = genericSkillTemplates();
+  if (screen !== 'normal') return common;
+  if (!normalSkillFontExamples) {
+    // The game's outlined "1" has an angled top and no foot. Platform fonts can add a wide foot.
+    const ctx = canvas(20, 13);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(3, 4);
+    ctx.lineTo(6.5, 2);
+    ctx.lineTo(6.5, 11);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(14, 6, 3, 4.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    const rgba = ctx.getImageData(0, 0, 20, 13).data;
+    normalSkillFontExamples = [...common, {
+      level: 10, pixels: Array.from({length: 260}, (_, i) => rgba[i * 4 + 3] >= 160 ? 1 : 0),
+    }];
+  }
+  return normalSkillFontExamples;
+}
 export function suggestServantIdentity(row: Reading, pack: Learning) {
   if (row.verified || row.screen === 'items' || !row.portrait) return;
   const {id, candidates} = suggestServant(row.portrait, savedServantReferences(pack));
@@ -270,7 +286,7 @@ export function suggestReading(row: Reading, pack: Learning) {
     const read = (screen: SkillScreen) => {
       const values = suggestOutlinedRow(outline, screen, learned);
       if (values.every(value => value !== null)) return values;
-      const fallback = suggestOutlinedRow(outline, screen, genericSkillTemplates());
+      const fallback = suggestOutlinedRow(outline, screen, fallbackSkillTemplates(screen));
       return values.map((value, i) => value ?? fallback[i] ?? null);
     };
     const primary = read(row.screen);
@@ -281,15 +297,6 @@ export function suggestReading(row: Reading, pack: Learning) {
       row.readLevels?.[i] ?? value ?? (preferExchange ? alternate[i] : primary[i]) ?? null);
     row.values = row.readLevels.map(candidate => candidate === 0 ? 1 : candidate);
   }
-}
-function detectFrame(pixels: Uint8ClampedArray, requested?: Screen) {
-  const normal = [detectLayout(pixels, 'normal'), detectLayout(pixels, 'normal', true)]
-    .sort((a, b) => layoutScore(b) - layoutScore(a))[0];
-  const layouts = [normal, detectLayout(pixels, 'append'), detectLayout(pixels, 'items')];
-  if (requested)
-    return requested === 'exchange' ? {...layouts[1], screen: requested} : layouts.find(layout => layout.screen === requested);
-  const [best, next] = layouts.sort((a, b) => layoutScore(b) - layoutScore(a));
-  if (layoutScore(best) > 0 && layoutScore(best) - layoutScore(next) >= .9) return best;
 }
 
 export async function inspectScreenshot(file: File, sha: string, pack: Learning, requested?: Screen,
@@ -310,7 +317,7 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
       const left = (W - frameWidth) / 2;
       ctx.clearRect(0, 0, W, H);
       ctx.drawImage(bitmap, left, 0, frameWidth, H);
-      const layout = detectFrame(ctx.getImageData(0, 0, W, H).data, requested);
+      const layout = detectScreenLayout(ctx.getImageData(0, 0, W, H).data, requested);
       return {left, width: frameWidth, layout};
     };
     let frame = detect(Math.abs(width - W) < 8 ? W : width);

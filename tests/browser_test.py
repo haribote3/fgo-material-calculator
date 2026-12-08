@@ -916,6 +916,45 @@ try:
         expect(locked_card.get_by_alt_text('スクショのスキルレベル')).to_be_visible()
         expect(verification.locator('.audit-card').last.get_by_label('スキル1')).to_have_value('')
         assert verification.evaluate('document.documentElement.scrollWidth===innerWidth')
+        # A footless Lv.10 and an empty card use the built-in templates on the default review page.
+        ten_grid=verification.evaluate("""() => {
+            const canvas = document.createElement('canvas');
+            canvas.width=1536; canvas.height=707;
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle='#132c63'; ctx.fillRect(0,0,1536,707);
+            for (let col=0; col<7; col++) {
+                const x=Math.floor(211+130.8*col);
+                ctx.fillStyle='#a9a4de'; ctx.fillRect(x,190,116,125);
+                ctx.fillStyle='#172039'; ctx.fillRect(x+4,195,108,115);
+                if (col===6) continue;
+                ctx.fillStyle='#fff'; ctx.strokeStyle='#fff'; ctx.lineWidth=2;
+                for (const center of [x+51, x+77, x+104]) {
+                    ctx.beginPath();
+                    ctx.moveTo(center-11,270);
+                    ctx.lineTo(center-7,267);
+                    ctx.lineTo(center-7,278);
+                    ctx.lineTo(center-10,278);
+                    ctx.lineTo(center-10,272);
+                    ctx.lineTo(center-11,272);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.ellipse(center,272.5,3.3,4.5,0,0,Math.PI*2);
+                    ctx.stroke();
+                }
+                for (const slash of [x+60,x+86]) {
+                    ctx.beginPath();ctx.moveTo(slash-2,278);ctx.lineTo(slash+2,268);ctx.stroke();
+                }
+            }
+            return canvas.toDataURL().split(',')[1];
+        }""")
+        verification.locator('#auditScreenshots').set_input_files({
+            'name':'footless-ten.png','mimeType':'image/png','buffer':base64.b64decode(ten_grid)
+        })
+        expect(verification.locator('#auditScreen')).to_have_value('normal')
+        expect(verification.locator('.audit-card')).to_have_count(7)
+        for slot in range(1,4):
+            expect(verification.locator('.audit-card').first.get_by_label(f'スキル{slot}')).to_have_value('10')
+            expect(verification.locator('.audit-card').last.get_by_label(f'スキル{slot}')).to_have_value('')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors
