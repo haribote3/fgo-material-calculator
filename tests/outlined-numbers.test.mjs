@@ -110,6 +110,14 @@ test('append leaves a close unseen gold glyph unknown until a matching example i
   assert.deepEqual(suggestOutlinedRow(original, 'append', expanded.examples), known);
 });
 
+test('a corrected label replaces the earlier label for the identical digit crop', () => {
+  const capture = mask([9, 0, 0, 0, 0], 0, 0, 'append');
+  const digit = trainOutlinedRow(capture, 'append', [9, 0, 0, 0, 0]).find(example => example.level === 9);
+  const original = addOutlineExamples(emptyOutlinePack('append'), [{...digit, level:8}]);
+  const corrected = addOutlineExamples(original, [digit]);
+  assert.deepEqual(corrected.examples, [digit]);
+});
+
 test('exchange matches gold dashes and tens using append examples while leaving blank slots unknown', () => {
   const levels = [0, 10, 9, 0, 0];
   const sample = mask(levels, 0, 0, 'append');

@@ -4,11 +4,25 @@ export const API = 'https://api.atlasacademy.io';
 export const skillModes = ['normal', 'append'] as const;
 export type SkillMode = typeof skillModes[number];
 export const slotCount = { normal: 3, append: 5 };
+export type SkillScope = SkillMode | 'both';
 export type NamedEntry = {
   id: string;
   name: string;
+  classLabel?: string;
   atlasIds?: string[];
 };
+const classLabels: Record<string, string> = {
+  saber: '剣', archer: '弓', lancer: '槍', rider: '騎', caster: '術', assassin: '殺', berserker: '狂', shielder: '盾',
+  ruler: '裁', avenger: '讐', alterego: '分', mooncancer: '月', foreigner: '降', pretender: '詐', beast: '獣',
+};
+function classLabel(value: unknown) {
+  if (typeof value !== 'string') return undefined;
+  const key = value.toLowerCase();
+  return key.startsWith('beast') || key.startsWith('unbeast') ? '獣' : classLabels[key];
+}
+export function servantLabel(entry: NamedEntry) {
+  return entry.classLabel ? `${entry.classLabel} ${entry.name}` : entry.name;
+}
 export function classifyFaceFilename(filename: string) {
   const stem = filename.replace(/\.(?:png|jpe?g|webp)$/i, '');
   if (stem === filename) return {};
@@ -75,7 +89,9 @@ async function getJson(url: string): Promise<unknown> {
 export class AtlasData {
   private people?: Promise<NamedEntry[]>;
   private items?: Promise<NamedEntry[]>;
-  private details = new Map<string, Servant>();
+  private details = new Map<string, Promise<Servant>>();
+  private waiting: (() => void)[] = [];
+  private active = 0;
   servantList() {
     this.people ??= this.directory('basic_servant', 'collectionNo', ['normal', 'heroine']).catch(error => { this.people = undefined; throw error; });
     return this.people;
@@ -98,39 +114,56 @@ export class AtlasData {
       const id = String(value);
       const previous = entries.get(id);
       const entry: NamedEntry = { id, name: data.name };
-      if (key === 'collectionNo' && Number.isSafeInteger(data.id) && data.id > 0)
-        entry.atlasIds = [...new Set([...(previous?.atlasIds ?? []), String(data.id)])];
+      if (key === 'collectionNo') {
+        entry.classLabel = classLabel(data.className) ?? previous?.classLabel;
+        if (Number.isSafeInteger(data.id) && data.id > 0)
+          entry.atlasIds = [...new Set([...(previous?.atlasIds ?? []), String(data.id)])];
+      }
       entries.set(id, entry);
     }
     if (!entries.size)
       throw new Error('Atlas Academyの一覧が空です。');
     return [...entries.values()].sort((a, b) => Number(a.id) - Number(b.id));
   }
-  async calculate(plan: Plan) {
+  private startNext() {
+    while (this.active < 8 && this.waiting.length) this.waiting.shift()!();
+  }
+  private detail(collectionNo: string) {
+    const cached = this.details.get(collectionNo);
+    if (cached) return cached;
+    const task = new Promise<Servant>((resolve, reject) => {
+      this.waiting.push(() => {
+        this.active++;
+        void getJson(`${API}/nice/JP/servant/${collectionNo}`).then(raw => {
+          const servant = normalizeAtlasServant(raw);
+          if (servant.collectionNo !== collectionNo) throw new Error('図鑑番号が一致しません');
+          resolve(servant);
+        }).catch(reject).finally(() => { this.active--; this.startNext(); });
+      });
+    }).catch(error => { this.details.delete(collectionNo); throw error; });
+    this.details.set(collectionNo, task);
+    this.startNext();
+    return task;
+  }
+  async prefetch(ids: Iterable<string>) {
+    const known = new Set((await this.servantList()).map(entry => entry.id));
+    await Promise.allSettled([...new Set(ids)].filter(id => known.has(id)).map(id => this.detail(id)));
+  }
+  async calculate(plan: Plan, onProgress?: (done: number, total: number) => void) {
     const known = new Map((await this.servantList()).map(entry => [entry.id, entry.name]));
     const catalog: Catalog = { schemaVersion: 1, region: 'JP', source: 'Atlas Academy', dataVersion: 'JP API', sourceSha256: '0'.repeat(64), servants: [], unavailable: [] };
-    for (const { collectionNo } of plan.individuals) {
-      if (!known.has(collectionNo)) {
-        catalog.unavailable.push({ collectionNo, reason: '日本版の一覧に見つかりません' });
-        continue;
-      }
-      const cached = this.details.get(collectionNo);
-      if (cached) {
-        catalog.servants.push(cached);
-        continue;
-      }
-      const raw = await getJson(`${API}/nice/JP/servant/${collectionNo}`);
+    const ids = [...new Set(plan.individuals.map(person => person.collectionNo))];
+    let done = 0;
+    await Promise.all(ids.map(async collectionNo => {
       try {
-        const data = normalizeAtlasServant(raw);
-        if (data.collectionNo !== collectionNo)
-          throw new Error('図鑑番号が一致しません');
-        this.details.set(collectionNo, data);
-        catalog.servants.push(data);
+        if (known.has(collectionNo)) catalog.servants.push(await this.detail(collectionNo));
+        else catalog.unavailable.push({ collectionNo, reason: '日本版の一覧に見つかりません' });
       }
       catch {
         catalog.unavailable.push({ collectionNo, reason: '必要な強化データを読み取れません' });
       }
-    }
+      finally { onProgress?.(++done, ids.length); }
+    }));
     return calculate(catalog, plan);
   }
 }
@@ -138,6 +171,7 @@ export type Result = Awaited<ReturnType<AtlasData['calculate']>>;
 export async function readWorkflow(): Promise<{
   plan: Plan;
   learning: unknown;
+  scope?: SkillScope;
 }> {
   const db = await openPlannerDb();
   try {
@@ -146,6 +180,7 @@ export async function readWorkflow(): Promise<{
       entry: {
         plan: unknown;
         learning: unknown;
+        scope?: SkillScope;
       } | undefined;
       legacy: {
         plan: unknown;
@@ -156,14 +191,15 @@ export async function readWorkflow(): Promise<{
       store.transaction.onabort = () => reject(store.transaction.error);
     });
     if (entry)
-      return { plan: workflowPlan(entry.plan), learning: entry.learning };
+      return { plan: workflowPlan(entry.plan), learning: entry.learning,
+        scope: entry.scope === 'normal' || entry.scope === 'append' || entry.scope === 'both' ? entry.scope : undefined };
     return { plan: legacy ? workflowPlan(legacy.plan) : emptyPlan(), learning: undefined };
   }
   finally {
     db.close();
   }
 }
-export async function saveWorkflow(plan: Plan, learning: unknown, clearVerifiedLearning = false) {
+export async function saveWorkflow(plan: Plan, learning: unknown, clearVerifiedLearning = false, scope?: SkillScope) {
   const db = await openPlannerDb();
   try {
     const tx = db.transaction(PLANNER_STORE, 'readwrite');
@@ -171,7 +207,7 @@ export async function saveWorkflow(plan: Plan, learning: unknown, clearVerifiedL
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
       const store = tx.objectStore(PLANNER_STORE);
-      store.put({ plan, learning }, SAVE_KEY);
+    store.put({ plan, learning, scope }, SAVE_KEY);
       if (clearVerifiedLearning) store.delete(VERIFIED_LEARNING_ENTRY);
     });
   }

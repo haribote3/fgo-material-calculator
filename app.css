@@ -280,6 +280,28 @@ tbody tr:last-child td {
   border-radius: 6px;
   justify-content: flex-start;
 }
+.review-identity {
+  min-width: 0;
+}
+.skill-thumbnails {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem .4rem;
+  padding: .15rem .25rem;
+}
+.skill-thumbnails img {
+  display: block;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.skill-thumbnails .portrait { width: 2.45rem; height: 1.8rem; }
+.skill-thumbnails .levels { width: 5.4rem; height: 1.35rem; object-fit: contain; }
+#editPreview .skill-thumbnails .portrait { width: 7rem; height: 5rem; }
+#editPreview .skill-thumbnails .levels { width: 10rem; height: 2.5rem; }
+.scope-select { min-width: 0; max-width: 100%; }
+.calculation-scope { margin-bottom: .65rem; }
 .flag {
   display: inline-block;
   padding: .12rem .5rem;

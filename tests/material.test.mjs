@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeAtlasCatalog,normalizeAtlasServant,validateCatalog,validatePlan,calculate,emptyPlan} from '../dist/material-core.js';
+import {AtlasData,servantLabel} from '../dist/workflow-data.js';
 const mat={id:90001,name:'Synthetic A',type:'skillLvUp',itemSelects:[]},lore={id:90003,name:'Synthetic lore',type:'skillLvUp'},coin={id:90002,name:'Synthetic coin',type:'svtCoin'};
 const step=(qp,items)=>({qp,items});
 const cost=(item,amount)=>({item,amount});
@@ -72,4 +73,33 @@ test('317 distinct owned individuals are aggregated without merging IDs',()=>{
   const people=Array.from({length:317},(_,i)=>person({individualId:'synthetic-'+i,normal:[9,10,10],normalTargets:[10,10,10],appendTargets:[null,null,null,null,null]}));
   const r=calculate(catalog(),plan(people,{90003:100},0));
   assert.equal(r.individualCount,317);assert.equal(r.requestedSlots,951);assert.equal(resource(r,90003).required,317);assert.equal(resource(r,90003).shortage,217);assert.equal(r.qp.required,317*9000);
+});
+
+test('calculation reuses queued prefetches, loads details in parallel, and retries a failed servant', async t=>{
+  const ids=Array.from({length:10},(_,i)=>String(90001+i));
+  const failed=ids.at(-1), requests=new Map();
+  let active=0, peak=0;
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url.endsWith('/basic_servant.json')) return Response.json(ids.map(id=>({
+      id:Number(id)+100000,collectionNo:Number(id),name:'Synthetic',type:'normal',className:'saber',
+    })));
+    const id=url.split('/').at(-1), attempts=(requests.get(id)??0)+1;
+    requests.set(id,attempts);
+    peak=Math.max(peak,++active);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+    if(id===failed&&attempts===1) return new Response(null,{status:503});
+    return Response.json({...make(),id:Number(id)+100000,collectionNo:Number(id)});
+  });
+  const atlas=new AtlasData();
+  const preparing=atlas.prefetch(ids.slice(0,3));
+  const input=plan(ids.map(id=>person({individualId:`p-${id}`,collectionNo:id})));
+  const partial=await atlas.calculate(input);
+  await preparing;
+  assert.ok(peak>1&&peak<=8);
+  assert.deepEqual([...requests.values()],Array(ids.length).fill(1));
+  assert.deepEqual([...new Set(partial.issues.map(issue=>issue.collectionNo))],[failed]);
+  assert.ok((await atlas.calculate(input)).completeForRequestedSlots);
+  assert.equal(requests.get(failed),2);
+  assert.equal(servantLabel((await atlas.servantList())[0]),'剣 Synthetic');
 });

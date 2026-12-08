@@ -299,7 +299,10 @@ export function validateOutlinePack(input: unknown, mode: Mode): OutlinePack {
 
 export function addOutlineExamples(pack: OutlinePack, additions: OutlineExample[]): OutlinePack {
   const byLevel = new Map<SkillLevel, OutlineExample[]>();
+  const latestLabels = new Map(additions.map(example => [example.pixels.join(''), example.level]));
   for (const example of [...pack.examples, ...additions]) {
+    const latest = latestLabels.get(example.pixels.join(''));
+    if (latest !== undefined && latest !== example.level) continue;
     const group = byLevel.get(example.level) ?? [];
     if (!group.some((entry) => distance(entry.pixels, example.pixels) < .06)) group.push(example);
     byLevel.set(example.level, group.slice(-MAX_SAMPLES));

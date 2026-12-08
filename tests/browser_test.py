@@ -587,12 +587,14 @@ try:
         append={str(level):{'qp':200,'items':[]} for level in range(1,10)}
         early_servants=[{'id':i,'collectionNo':i,'name':f'テスト{i}','type':'normal'} for i in range(1,141)]
         routes={
-            '/export/JP/basic_servant.json':early_servants+[{'id':100100,'collectionNo':268,'name':'検証サーヴァント','type':'normal'}],
+            '/export/JP/basic_servant.json':early_servants+[{'id':100100,'collectionNo':268,'name':'検証サーヴァント','className':'saber','type':'normal'}],
             '/export/JP/nice_item.json':[material,coin],
             '/nice/JP/servant/268':{'id':501,'collectionNo':268,'name':'検証サーヴァント',
                                    'skillMaterials':normal,'appendSkillMaterials':append,
                                    'appendPassive':[{'num':slot,'unlockMaterials':[{'item':coin,'amount':120}]} for slot in range(100,105)],
                                    'coin':{'item':coin}},
+            '/nice/JP/servant/137':{'id':137,'collectionNo':137,'name':'テスト137',
+                                   'skillMaterials':normal,'appendSkillMaterials':append,'appendPassive':[]},
         }
         api_calls=[]
         unexpected_external=[]
@@ -623,6 +625,8 @@ try:
         assert api_calls==[]
         app.locator('#openReview').click()
         expect(app.locator('#reviewTable th.desktop-only')).to_have_count(3)
+        expect(app.locator('#reviewTable').get_by_alt_text('サーヴァントの切り出し').first).to_be_visible()
+        expect(app.locator('#reviewTable').get_by_alt_text('スキルレベルの切り出し').first).to_be_visible()
         app.set_viewport_size({'width':375,'height':812})
         expect(app.locator('#reviewTable .compact-cell').first).to_be_visible()
         expect(app.locator('#reviewTable th.desktop-only').first).to_be_hidden()
@@ -647,15 +651,16 @@ try:
         servant=app.get_by_label('サーヴァント',exact=True)
         choices=app.get_by_label('サーヴァントの候補')
         expect(choices.locator('option')).to_have_count(141)
-        app.locator('#rowEditor').get_by_role('button',name='検証サーヴァント',exact=True).click()
+        app.locator('#rowEditor').get_by_role('button',name='剣 検証サーヴァント',exact=True).click()
         expect(servant).to_have_value('検証サーヴァント')
         servant.fill('２６８')
-        expect(choices.locator('option')).to_have_text(['No.268 検証サーヴァント'])
+        expect(choices.locator('option')).to_have_text(['剣 検証サーヴァント'])
         choices.select_option('268')
         expect(app.get_by_label('通常スキル 3',exact=True).locator('option')).to_have_count(10)
         app.get_by_label('通常スキル 1',exact=True).select_option('7')
         app.get_by_label('通常スキル 2',exact=True).select_option('5')
-        app.get_by_role('button',name='この内容で確定').click()
+        with app.expect_request(f'{api}/nice/JP/servant/268'):
+            app.get_by_role('button',name='この内容で確定').click()
         expect(app.locator('#reviewTable')).to_contain_text('確認済み')
         with app.expect_file_chooser() as extra:
             app.locator('#moreScreenshots').click()
@@ -664,7 +669,14 @@ try:
         expect(app.locator('#reviewTable')).to_contain_text('確認済み')
         app.locator('#quickCalculate').click()
         expect(app.locator('#resultData')).to_contain_text('不足素材 0種類')
+        expect(app.locator('#resultData')).to_contain_text('必要QP 1,700')
+        expect(app.locator('#resultData')).to_contain_text('計算対象 通常スキルのみ')
+        assert len([call for call in api_calls if call[1]=='/nice/JP/servant/268'])==1
+        app.locator('a[data-view="review"]').click()
+        app.locator('#reviewScope').select_option('both')
+        app.locator('#quickCalculate').click()
         expect(app.locator('#resultData')).to_contain_text('必要QP 10,700')
+        expect(app.locator('#resultData')).to_contain_text('計算対象 通常スキルとアペンドスキル')
         expect(app.locator('#resultData')).not_to_contain_text('コイン')
         app.set_viewport_size({'width':375,'height':812})
         assert app.evaluate('document.documentElement.scrollWidth===innerWidth')

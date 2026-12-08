@@ -36,6 +36,7 @@ export type Reading = {
   outline?: Outline;
   outlineScreen?: SkillScreen;
   readLevels?: (SkillLevel | null)[];
+  portraitPreview?: string;
   levelPreview?: string;
 });
 export type Capture = {
@@ -100,6 +101,8 @@ const canvas = (w: number, h: number) => {
   view.height = h;
   return view.getContext('2d', { willReadFrequently: true })!;
 };
+const glyphCanvas = (w: number, h: number) => typeof document === 'undefined'
+  ? new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })! : canvas(w, h);
 const crop = (source: CanvasImageSource, rect: Rect, width = rect.w, height = rect.h) => {
   const context = canvas(width, height);
   context.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, width, height);
@@ -220,7 +223,7 @@ let countFontExamples: TemplatePack | undefined;
 function genericCountTemplates() {
   if (countFontExamples)
     return countFontExamples;
-  const ctx = canvas(229, 30);
+  const ctx = glyphCanvas(229, 30);
   const templates: TemplatePack['templates'] = [];
   const paint = () => {
     ctx.fillStyle = '#000';
@@ -276,7 +279,7 @@ function genericSkillTemplates() {
   for (const family of ['Arial', 'sans-serif'])
     for (const level of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as SkillLevel[]) {
       const w = level === 10 ? 20 : 11;
-      const ctx = canvas(w, 13);
+      const ctx = glyphCanvas(w, 13);
       ctx.font = `bold 14px ${family}`;
       ctx.textAlign = 'right';
       ctx.fillStyle = '#fff';
@@ -289,7 +292,7 @@ function genericSkillTemplates() {
 }
 function angularSkillGlyph(level: 1 | 8 | 9 | 10, thickness: number, append = false): OutlinePack['examples'][number] {
   const width = level === 10 ? 20 : 11;
-  const ctx = canvas(width, 13);
+  const ctx = glyphCanvas(width, 13);
   ctx.strokeStyle = '#fff';
   ctx.lineWidth = thickness;
   // The outlined "1" has an angled top and a straight stem with no foot.
@@ -495,6 +498,7 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
           outline: outlinedPixels(cardContext.getImageData(0, 0, w, h).data, w, h)};
         if (showLevelPreview) {
           const levels = screen === 'normal' ? regions.skills : {...regions.skills, x: card.x + 5, w: card.w - 10};
+          reading.portraitPreview = crop(ctx.canvas, portraitRegion(card)).toDataURL('image/jpeg', .8);
           reading.levelPreview = crop(ctx.canvas, levels).toDataURL('image/png');
         }
       }
