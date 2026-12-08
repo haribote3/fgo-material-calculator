@@ -1,5 +1,68 @@
-<!doctype html><html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>FGOスキル素材計算</title><link rel="stylesheet" href="./style.css"></head><body><main><header><p class="eyebrow">LOCAL BROWSER PROTOTYPE / 0.0.6</p><h1>FGOスキル素材計算</h1><p>スクリーンショットを読み取り、育成に必要な素材・QP・コインと所持数に対する不足を計算できます。Chaldeaは不要です。個人の画像・JSONはブラウザ内で処理します。ゲーム本体へのアクセスは行いません。</p><p><a id="recognitionLink" href="./recognition.html">PoC-02：参照画像・認識候補の検証へ</a> ／ <a href="./evaluation.html">独立した正解データによる精度評価へ</a></p><p><a id="layoutLink" href="./layout.html">PoC-04：画面レイアウト検証へ</a></p><p><a id="plannerLink" href="./planner.html">メイン機能：素材管理・育成計画（独立型）</a></p><p><a id="skillsLink" href="./skills.html">スキル・コイン認識と一括確認</a></p><p><a id="countLink" href="./count.html">素材所持数の数字認識（ローカルテンプレート）</a></p></header><section><h2>01　画像比較（pHash）</h2><p>切り出し済み画像2枚を選択してください。サーヴァント自動識別は未実装です。</p><div class="columns"><label>画像 A<input id="imageA" type="file" accept="image/png,image/jpeg,image/webp"></label><label>画像 B<input id="imageB" type="file" accept="image/png,image/jpeg,image/webp"></label></div><button id="compare">比較</button><pre id="hashresult" aria-live="polite"></pre><div class="buttons"><button id="cache" disabled>特徴量を保存</button><button id="readcache">保存結果を確認</button><button id="clearcache">消去</button></div><pre id="cacheresult" aria-live="polite"></pre></section><section><h2>02　任意機能：Chaldea JSON差分更新</h2><p>検証用バックアップ（version 4）のみ。既存個体のスキル・素材数を指定し、未認識の枠は null にします。育成目標変更の可能性があるときは出力しません。実アプリへの復元は未検証です。</p><label>バックアップJSON<input id="backup" type="file" accept="application/json,.json"></label><label>変更内容（架空IDの例）<textarea id="patch" rows="10" spellcheck="false">{
-  "userIndex": 0,
-  "servants": {"101": {"skills": [10, null, 6], "appendSkills": [0, 10, 1, null, null]}},
-  "items": {"6501": 120}
-}</textarea></label><div class="buttons"><button id="preview">差分を確認</button><button id="download" disabled>別ファイルで出力</button></div><pre id="patchresult" aria-live="polite"></pre></section><section><h2>03　Atlas Academy 接続検証</h2><p>この機能だけ明示的に外部接続します。取得条件が確認できた単一の公開URLのみを試してください。自動取得や一括取得は行いません。</p><label>確認対象URL<input id="probeurl" type="url" value="https://api.atlasacademy.io/info"></label><label class="check"><input id="permission" type="checkbox">対象データの取得・利用条件を確認しました</label><button id="probe">接続・読み取りを検証</button><pre id="proberesult" aria-live="polite"></pre></section><footer><p>非公式・非営利のツールです。FGOの実画像、利用者データ、第三者の参照データは配布物に含まれません。</p><p><a href="./license.txt">独自コードのMITライセンス</a> ／ <a href="https://atlasacademy.io/about-us/">Atlas Academyのデータ利用条件</a></p></footer></main><script type="module" src="./main.js"></script></body></html>
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://api.atlasacademy.io; base-uri 'none'; form-action 'none'">
+  <title>FGOスキル素材計算</title>
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <header class="app-bar"><a href="#import" class="brand">FGOスキル素材計算</a><button id="settings" class="quiet" type="button">設定</button></header>
+  <div class="app-shell">
+    <nav class="navigation" aria-label="メインメニュー">
+      <a href="#import" data-view="import"><span aria-hidden="true">▧</span>スクショ取込</a>
+      <a href="#review" data-view="review"><span aria-hidden="true">☷</span>読み取り結果</a>
+      <a href="#goals" data-view="goals"><span aria-hidden="true">⚑</span>育成目標</a>
+      <a href="#results" data-view="results"><span aria-hidden="true">∑</span>計算結果</a>
+    </nav>
+    <main>
+      <section id="import" class="view" aria-labelledby="importTitle">
+        <div class="heading"><div><h1 id="importTitle">スクショ取込</h1><p>FGOのスクショから、育成に必要な素材を計算します。</p></div></div>
+        <div id="drop" class="drop-zone">
+          <div><h2>スクショを選ぶ</h2><p>1回に12枚まで選べます。画像はブラウザ内で処理します。</p><p class="desktop-tip">ここにファイルをドロップすることもできます。</p></div>
+          <button id="pick" type="button">スクショを選ぶ</button>
+          <input id="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        </div>
+        <p id="intakeStatus" class="status" role="status"></p>
+        <div id="captures" class="capture-list"></div>
+        <div class="actions"><button id="openReview" type="button" disabled>読み取り結果を見る</button></div>
+      </section>
+      <section id="review" class="view" aria-labelledby="reviewTitle" hidden>
+        <div class="heading"><div><h1 id="reviewTitle">読み取り結果</h1><p>行を選ぶと、画像と値を確認して修正できます。</p></div><button id="moreScreenshots" class="secondary" type="button">＋ スクショを追加</button></div>
+        <p id="reviewStatus" class="status" role="status"></p>
+        <div id="reviewTabs" class="switcher" aria-label="表示する結果">
+          <button data-kind="servant" type="button">サーヴァント</button>
+          <button data-kind="normal" type="button">通常スキル</button>
+          <button data-kind="append" type="button">アペンド</button>
+          <button data-kind="items" type="button">素材</button>
+        </div>
+        <div id="reviewTable" class="table-panel"></div>
+        <div class="actions"><p>通常・アペンドの初期目標はLv.10です。</p><button id="quickCalculate" type="button" disabled>Lv.10で計算</button></div>
+      </section>
+      <section id="goals" class="view" aria-labelledby="goalsTitle" hidden>
+        <div class="heading"><div><h1 id="goalsTitle">育成目標</h1><p>サーヴァントを選び、現在と目標のレベルを編集します。</p></div></div>
+        <div class="goals-grid">
+          <aside class="panel">
+            <h2>サーヴァント</h2><label for="goalServant">編集するサーヴァント</label><select id="goalServant"></select>
+            <div class="row-actions"><button id="addServant" class="secondary" type="button">追加</button><button id="removeServant" class="quiet" type="button">一覧から外す</button></div>
+            <label for="qp">所持QP</label><input id="qp" type="number" min="0" step="1" inputmode="numeric" placeholder="入力しない場合は空欄">
+            <h2>目標を一括指定</h2><div id="bulkFields" class="bulk-fields"></div><button id="bulkApply" class="secondary" type="button">目標を一括で適用</button>
+          </aside>
+          <div class="panel" id="skillGoals"></div>
+        </div>
+        <div class="actions"><p id="saveStatus" class="status" role="status"></p><button id="calculate" type="button">必要素材を計算</button></div>
+      </section>
+      <section id="results" class="view" aria-labelledby="resultsTitle" hidden>
+        <div class="heading"><div><h1 id="resultsTitle">計算結果</h1><p>素材の所持数を入力すると、不足数が更新されます。</p></div><a class="button secondary" href="#goals">育成目標を変更</a></div>
+        <p id="calculationStatus" class="status" role="status"></p><button id="retryCalculation" class="secondary" type="button" hidden>再試行</button>
+        <div id="resultData"></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="rowEditor" aria-labelledby="editorTitle"><form id="editForm"><div class="dialog-head"><h2 id="editorTitle">認識結果を修正</h2><button id="closeEditor" class="quiet" type="button">閉じる</button></div><div id="editPreview"></div><div id="editFields"></div><p id="editStatus" class="status" role="status"></p><div class="row-actions"><button id="discardRow" class="quiet" type="button">読み取り結果から除外</button><button type="submit">この内容で確定</button></div></form></dialog>
+  <dialog id="preferences" aria-labelledby="settingsTitle"><div class="dialog-head"><h2 id="settingsTitle">保存データと出典</h2><button id="closeSettings" class="quiet" type="button">閉じる</button></div><p>計画はこのブラウザに自動保存し、次回開いたときに復元します。</p><div class="row-actions"><button id="backupOut" class="secondary" type="button">計画JSONを書き出す</button><button id="backupPick" class="secondary" type="button">計画JSONを読み込む</button><input id="backupIn" type="file" accept=".json,application/json" hidden></div><p id="settingsStatus" class="status" role="status"></p><button id="deleteSaved" class="quiet danger" type="button">保存データを削除</button><hr><p>FGOスキル素材計算は非公式・非営利のツールです。</p><ul><li><a href="https://api.atlasacademy.io/export/JP/" target="_blank" rel="noreferrer">Atlas Academy の日本版データ</a> · <a href="https://atlasacademy.io/about-us/" target="_blank" rel="noreferrer">データ利用条件</a></li><li><a href="./license.txt">独自コードのMITライセンス</a></li></ul></dialog>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

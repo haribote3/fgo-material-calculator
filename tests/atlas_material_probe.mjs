@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {normalizeAtlasCatalog,calculate} from '../dist/material-core.js';
+import {AtlasData,newServant} from '../dist/workflow-data.js';
 const url='https://api.atlasacademy.io/nice/JP/servant/268';
 async function get(url){
   const res=await fetch(url,{redirect:'error',credentials:'omit',signal:AbortSignal.timeout(45000)});
@@ -24,3 +25,14 @@ assert.equal(r.resources.find(x=>x.id===s.coinId).required,240);
 assert.equal(r.resources.find(x=>x.id===s.coinId).shortage,140);
 console.log(JSON.stringify({source:'Atlas Academy',region:'JP',publicCollectionNo:268,version,sourceSha256:payload.sha,normalTransitions:Object.keys(s.normal),appendTransitions:Object.keys(s.append),appendSlots:Object.keys(s.appendUnlock),qp:r.qp.required,requiredLore:r.resources.find(x=>x.id==='6999').required,requiredCoins:r.resources.find(x=>x.id===s.coinId).required,complete:r.completeForRequestedSlots},null,2));
 console.log('PASS live released servant material data; no image requests or user data');
+const site=new AtlasData();
+const [people,items]=await Promise.all([site.servantList(),site.itemList()]);
+assert.ok(people.some(x=>x.id==='268'));
+assert.ok(items.some(x=>x.id==='6999'));
+const record=newServant('268');
+record.normal=[9,10,10];
+record.append=[10,10,10,10,10];
+const result=await site.calculate({schemaVersion:1,individuals:[record],stock:{},qp:null});
+assert.equal(result.completeForRequestedSlots,true,JSON.stringify(result.issues));
+assert.equal(result.resources.find(x=>x.id==='6999').required,1);
+console.log('PASS public app JP servant and item lists and Lv.10 calculation with live API');

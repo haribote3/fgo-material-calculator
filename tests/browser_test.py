@@ -29,7 +29,7 @@ try:
             elif u=='https://static.atlasacademy.io/blocked.png': route.abort()
             else: route.abort()
         ctx.route('**/*',intercept)
-        page.goto(origin+'/dist/index.html')
+        page.goto(origin+'/dist/lab.html')
         expect(page).to_have_title('FGOスキル素材計算')
         expect(page.locator('h1')).to_have_text('FGOスキル素材計算')
         # Use identical artificial image buffers; no reference data.
@@ -104,7 +104,7 @@ try:
         metrics=json.loads(d.value.path().read_text())
         assert metrics['counts']['holdout']['known']==1 and metrics['rates']['holdout']['reviewAccuracyPct']==100
         print('PASS independent truth template and local evaluation JSON')
-        page.goto(origin+'/dist/index.html')
+        page.goto(origin+'/dist/lab.html')
         # Layout: artificial cards, not actual game images.
         page.locator('#layoutLink').click()
         expect(page.locator('h1')).to_have_text('画面レイアウト検証')
@@ -128,7 +128,7 @@ try:
         assert len(geometry['cells'])==28 and geometry['coordinateSystem']=='original-image-pixels'
         assert len(page.locator('#layoutCoords').input_value().splitlines())==21
         page.locator('#screen').select_option('append');expect(page.locator('#layoutExport')).to_be_disabled()
-        page.goto(origin+'/dist/index.html')
+        page.goto(origin+'/dist/lab.html')
         print('PASS local layout detection, partial cards, crop coordinate export')
         # Independent material planner: synthetic Atlas-shaped data and local persistence.
         page.locator('#plannerLink').click()
@@ -181,7 +181,7 @@ try:
         page.locator('#calculate').click()
         with page.expect_download() as d: page.locator('#exportResult').click()
         imported=json.loads(d.value.path().read_text());assert next(x for x in imported['resources'] if x['id']=='90002')['owned']==0
-        page.goto(origin+'/dist/index.html')
+        page.goto(origin+'/dist/lab.html')
         print('PASS independent planner, materials/coins/QP, unknown stock, local persistence and duplicate individuals')
         # Item count UI with artificial cards and generated glyphs.
         page.locator('#countLink').click()
@@ -264,7 +264,7 @@ try:
         })
         expect(page.locator('#stockImportStatus')).to_contain_text('1件')
         print('PASS item icon references and equal stock from overlapping captures')
-        page.goto(origin+'/dist/index.html')
+        page.goto(origin+'/dist/lab.html')
         print('PASS local count glyph training, template round trip, manual verification and stock export')
         # Normal skill recognition: train on artificial labels, then classify a different image.
         page.locator('#skillsLink').click()
@@ -353,7 +353,7 @@ try:
         expect(second_card.locator('.skill-confirm').first).not_to_be_checked()
         open_skills([[1,2,3]])
         expect(page.locator('#exportSkills')).to_be_disabled()
-        page.goto(origin+'/dist/index.html')
+        page.goto(origin+'/dist/lab.html')
         print('PASS normal skill recognition, template round trip, locked versus unknown and manual review')
         page.locator('#skillsLink').click()
         page.locator('#skillMode').select_option('append')
@@ -554,7 +554,7 @@ try:
         expect(second.nth(0)).to_have_value('0')
         expect(second.nth(1)).to_have_value('')
         print('PASS exchange portrait and slot review, local catalog icon import, and confirmed-only planner import')
-        page.goto(origin+'/dist/index.html')
+        page.goto(origin+'/dist/lab.html')
         assert all(u.startswith(origin+'/') or u.startswith('blob:') for u in requests),requests
         print('PASS browser JSON preview, download, warning block; zero external requests during private processing')
         page.locator('#probe').click();expect(page.locator('#proberesult')).to_contain_text('取得条件');assert not any('atlasacademy.io' in u for u in requests)
@@ -563,6 +563,109 @@ try:
         page.locator('#probeurl').fill('https://static.atlasacademy.io/blocked.png');page.locator('#probe').click();expect(page.locator('#proberesult')).to_contain_text('取得失敗')
         assert not errors,errors
         print('PASS explicit external probe opt-in, mocked JSON/image success, mocked connection failure')
+        # Public app: local screenshots through review, calculation, and portable storage.
+        workflow=b.new_context(accept_downloads=True,viewport={'width':1200,'height':900})
+        api='https://api.atlasacademy.io'
+        material={'id':701,'name':'架空の素材','type':'item'}
+        coin={'id':801,'name':'架空のコイン','type':'svtCoin'}
+        normal={str(level):{'qp':100,'items':[{'item':material,'amount':1}]} for level in range(1,10)}
+        append={str(level):{'qp':200,'items':[]} for level in range(1,10)}
+        routes={
+            '/export/JP/basic_servant.json':[{'id':501,'collectionNo':268,'name':'検証サーヴァント','type':'normal'}],
+            '/export/JP/nice_item.json':[material,coin],
+            '/nice/JP/servant/268':{'id':501,'collectionNo':268,'name':'検証サーヴァント',
+                                   'skillMaterials':normal,'appendSkillMaterials':append,
+                                   'appendPassive':[{'num':slot,'unlockMaterials':[{'item':coin,'amount':120}]} for slot in range(100,105)],
+                                   'coin':{'item':coin}},
+        }
+        api_calls=[]
+        def app_route(route):
+            url=route.request.url
+            if url.startswith(origin+'/'):
+                route.continue_()
+            elif url.startswith(api) and url[len(api):] in routes:
+                api_calls.append((route.request.method,url[len(api):],route.request.post_data))
+                route.fulfill(json=routes[url[len(api):]],headers={'access-control-allow-origin':'*'})
+            else:
+                route.abort()
+        workflow.route('**/*',app_route)
+        app=workflow.new_page()
+        errors=[]
+        app.on('pageerror',lambda e:errors.append(str(e)))
+        app.goto(origin+'/dist/index.html')
+        expect(app.locator('#pick')).to_be_enabled()
+        synthetic={'name':'cards.png','mimeType':'image/png','buffer':layout_png()}
+        plain={'name':'unknown-layout.png','mimeType':'image/png','buffer':png()}
+        app.locator('#screenshots').set_input_files([synthetic,plain])
+        expect(app.locator('#intakeStatus')).to_contain_text('2枚を追加',timeout=15000)
+        expect(app.locator('#captures')).to_contain_text('通常スキル')
+        expect(app.locator('#captures select')).to_have_count(1)
+        assert api_calls==[]
+        app.locator('#openReview').click()
+        expect(app.locator('#reviewTable th.desktop-only')).to_have_count(3)
+        app.set_viewport_size({'width':375,'height':812})
+        expect(app.locator('#reviewTable .compact-cell').first).to_be_visible()
+        expect(app.locator('#reviewTable th.desktop-only').first).to_be_hidden()
+        assert app.evaluate('document.documentElement.scrollWidth===innerWidth')
+        app.set_viewport_size({'width':1200,'height':900})
+        app.locator('#reviewTable tbody button').first.click()
+        app.get_by_label('サーヴァント',exact=True).fill('268')
+        app.get_by_label('通常スキル 1',exact=True).select_option('7')
+        app.get_by_label('通常スキル 2',exact=True).select_option('5')
+        app.get_by_role('button',name='この内容で確定').click()
+        expect(app.locator('#reviewTable')).to_contain_text('確認済み')
+        with app.expect_file_chooser() as extra:
+            app.locator('#moreScreenshots').click()
+        extra.value.set_files([synthetic,{'name':'extra.png','mimeType':'image/png','buffer':png(variant=1)}])
+        expect(app.locator('#reviewStatus')).to_contain_text('同じ画像1枚を除外')
+        expect(app.locator('#reviewTable')).to_contain_text('確認済み')
+        app.locator('#quickCalculate').click()
+        expect(app.locator('#resultData')).to_contain_text('不足素材 0種類')
+        expect(app.locator('#resultData')).to_contain_text('必要QP 10,700')
+        expect(app.locator('#resultData')).not_to_contain_text('コイン')
+        app.set_viewport_size({'width':375,'height':812})
+        assert app.evaluate('document.documentElement.scrollWidth===innerWidth')
+        count=app.get_by_label('架空の素材の所持数')
+        expect(count).to_have_value('')
+        count.fill('0')
+        count.press('Tab')
+        expect(app.locator('#resultData')).to_contain_text('不足素材 1種類')
+        expect(app.locator('#resultData .shortage')).to_have_text('17')
+        app.locator('a[data-view="goals"]').click()
+        expect(app.get_by_label('通常スキル 1 現在')).to_have_value('7')
+        expect(app.get_by_label('アペンドスキル 5 現在')).to_have_value('1')
+        expect(app.get_by_label('アペンドスキル 5 目標')).to_have_value('10')
+        app.get_by_label('通常スキル 1 目標').select_option('8')
+        expect(app.locator('#saveStatus')).to_have_text('自動保存済み')
+        app.reload()
+        expect(app.get_by_label('通常スキル 1 目標')).to_have_value('8')
+        app.locator('#settings').click()
+        with app.expect_download() as backup:
+            app.locator('#backupOut').click()
+        plan_backup=json.loads(backup.value.path().read_bytes())
+        assert plan_backup['stock']=={'701':0} and len(plan_backup['individuals'])==1
+        assert set(plan_backup)=={'schemaVersion','stock','individuals','qp'}
+        plan_backup['individuals'][0]['appendTargets'][4]=9
+        app.once('dialog',lambda d:d.accept())
+        app.locator('#backupIn').set_input_files({'name':'backup.json','mimeType':'application/json','buffer':json.dumps(plan_backup).encode()})
+        expect(app.locator('#settingsStatus')).to_have_text('計画を読み込みました。')
+        app.locator('#closeSettings').click()
+        expect(app.get_by_label('アペンドスキル 5 目標')).to_have_value('9')
+        app.set_viewport_size({'width':375,'height':812})
+        for target in ['import','review','goals','results']:
+            app.locator(f'a[data-view="{target}"]').click()
+            expect(app.locator(f'#{target}')).to_be_visible()
+            assert app.evaluate('document.documentElement.scrollWidth===innerWidth'),target
+        app.locator('#settings').click()
+        app.once('dialog',lambda d:d.accept())
+        app.locator('#deleteSaved').click()
+        expect(app.locator('#settingsStatus')).to_have_text('保存データを削除しました。')
+        app.reload()
+        app.locator('a[data-view="goals"]').click()
+        expect(app.locator('#goalServant')).to_be_disabled()
+        assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
+        assert not errors,errors
+        print('PASS public desktop/mobile workflow, screenshot isolation, Lv.10 calculation, stock zero, autosave and JSON restore')
         print('Chromium',b.version,'; actual Atlas Academy network NOT tested')
         b.close()
 finally: server.shutdown();server.server_close()

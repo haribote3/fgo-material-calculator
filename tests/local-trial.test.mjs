@@ -18,7 +18,7 @@ test('local trial serves built pages and modules from loopback', async (t) => {
   assert.equal(home.status, 200);
   assert.match(home.headers.get('content-type'), /^text\/html/);
   const homeContent = await home.text();
-  assert.match(homeContent, /href="\.\/planner\.html"/);
+  assert.match(homeContent, /id="screenshots"/);
   assert.match(homeContent, /href="\.\/license\.txt"/);
 
   const license = await fetch(`${origin}/license.txt`);

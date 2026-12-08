@@ -1,0 +1,671 @@
+import { emptyPlan, type Plan } from './material-core.js';
+import { downloadJson, imageDigest } from './local-references.js';
+import { isId } from './recognition-core.js';
+import { AtlasData, applySkillReadings, newServant, readWorkflow, saveWorkflow, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode } from './workflow-data.js';
+import { emptyLearning, inspectScreenshot, learnRow, loadLearning, suggestReading, type Capture, type Reading } from './workflow-images.js';
+import type { Screen } from './layout-core.js';
+import type { SkillLevel } from './skill-core.js';
+const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const node = <K extends keyof HTMLElementTagNameMap>(tag: K, label = '', className = '') => {
+  const e = document.createElement(tag);
+  e.textContent = label;
+  if (className)
+    e.className = className;
+  return e;
+};
+const on = (id: string, event: string, fn: EventListener) => el(id).addEventListener(event, fn);
+function button(text: string, run: () => void, style = 'secondary') {
+  const b = node('button', text, style);
+  b.type = 'button';
+  b.addEventListener('click', run);
+  return b;
+}
+function labelled(name: string, control: HTMLElement) {
+  const label = node('label', '', 'label-wrap');
+  control.setAttribute('aria-label', name);
+  label.append(node('span', name), control);
+  return label;
+}
+const setStatus = (id: string, text: string, error = false) => { const e = el(id); e.textContent = text; e.classList.toggle('error', error); };
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+const numberFormat = new Intl.NumberFormat('ja-JP');
+const fmt = (value: number | null) => value === null ? '' : numberFormat.format(value);
+const readNumber = (value: string): number | null => {
+  if (!value.trim())
+    return null;
+  const n = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(n))
+    throw new Error('0以上の整数を入力してください。');
+  return n;
+};
+const modeLabel = { normal: '通常スキル', append: 'アペンドスキル' };
+const types: Record<Screen, string> = { normal: '通常スキル', append: 'アペンドスキル', exchange: 'アペンド切り替え', items: '素材所持数' };
+const modeOf = (row: Reading): SkillMode => row.screen === 'normal' ? 'normal' : 'append';
+const levels = Array.from({ length: 10 }, (_, i) => i + 1);
+function levelSelect(value: number | null, empty = false) {
+  const select = node('select');
+  if (empty)
+    select.append(new Option('Lv.1として計算', ''));
+  select.append(...levels.map(l => new Option(`Lv.${l}`, String(l))));
+  select.value = value ? String(value) : empty ? '' : '1';
+  return select;
+}
+const atlas = new AtlasData();
+const people = new Map<string, string>(), materials = new Map<string, string>();
+const captures = new Map<string, Capture>();
+const excluded = new Set<string>();
+const removedServants = new Set<string>();
+let appliedRows = new WeakSet<Reading>();
+let learning = emptyLearning(), plan: Plan = emptyPlan(), result: Result | null = null;
+let selected = '', revision = 0, saving: Promise<void> = Promise.resolve(), calculating = false, intake = false, ready = false;
+let view = 'import', nextPickerReview = false, manualIndex = 0;
+let reviewKind: 'servant' | 'normal' | 'append' | 'items' = 'servant';
+const views = ['import', 'review', 'goals', 'results'];
+const allRows = () => [...captures.values()].flatMap(c => c.rows).filter(r => !excluded.has(r.key));
+const picks = el<HTMLInputElement>('screenshots');
+const editor = el<HTMLDialogElement>('rowEditor');
+const settings = el<HTMLDialogElement>('preferences');
+const nameOf = (code: string, items = false) => (items ? materials : people).get(code) ?? (items ? `素材 ${code}` : `No.${code}`);
+async function loadDirectory(items: boolean) {
+  const list = await (items ? atlas.itemList() : atlas.servantList());
+  for (const entry of list)
+    (items ? materials : people).set(entry.id, entry.name);
+  return list;
+}
+function save() {
+  const snapshot = structuredClone({ plan, learning });
+  setStatus('saveStatus', '保存中…');
+  saving = saving.catch(() => { }).then(() => saveWorkflow(snapshot.plan, snapshot.learning));
+  const current = saving;
+  current.then(() => { if (current === saving)
+    setStatus('saveStatus', '自動保存済み'); }, () => { if (current === saving)
+    setStatus('saveStatus', '自動保存できませんでした。設定から計画を保存できます。', true); });
+}
+function dirty() { revision++; result = null; save(); }
+function showView(target: string) {
+  view = views.includes(target) ? target : 'import';
+  if (location.hash !== `#${view}`)
+    history.replaceState(null, '', `#${view}`);
+  for (const page of views)
+    el(page).hidden = page !== view;
+  for (const link of document.querySelectorAll<HTMLElement>('[data-view]')) {
+    if (link.dataset.view === view)
+      link.setAttribute('aria-current', 'page');
+    else
+      link.removeAttribute('aria-current');
+  }
+  if (view === 'review')
+    renderReview();
+  if (view === 'goals') {
+    renderGoals();
+    if (plan.individuals.length)
+      void loadDirectory(false).then(() => { if (view === 'goals' && !el('goals').contains(document.activeElement))
+        renderGoals(); }).catch(() => { });
+  }
+  if (view === 'results')
+    renderResults();
+}
+function chooseFiles(review = false) { if (!ready || intake)
+  return; nextPickerReview = review; picks.click(); }
+const typeSelect = () => {
+  const s = node('select');
+  s.append(new Option('画面の種類を選ぶ', ''), ...Object.entries(types).map(([id, label]) => new Option(label, id)));
+  return s;
+};
+function renderCaptures() {
+  const cap = [...captures.values()];
+  el('captures').replaceChildren(...cap.map(c => {
+    const row = node('article', '', 'capture-row'), preview = node('img');
+    preview.src = c.preview;
+    preview.alt = '';
+    const info = node('div');
+    info.append(node('div', c.file.name, 'capture-name'), node('p', [c.screen && types[c.screen], c.message].filter(Boolean).join(' · ')));
+    if (c.screen && !c.rows.length)
+      info.append(button('画像を見て手入力', () => manualRow(c), 'quiet'));
+    row.append(preview, info);
+    if (!c.screen || !c.rows.length) {
+      const select = typeSelect();
+      select.value = c.screen ?? '';
+      select.disabled = intake;
+      select.onchange = () => { if (select.value)
+        void reconsider(c, select.value as Screen); };
+      row.append(labelled('画面の種類', select));
+    }
+    const remove = button('削除', () => { captures.delete(c.sha); renderCaptures(); if (view === 'review')
+      renderReview(); }, 'quiet');
+    remove.disabled = intake;
+    row.append(remove);
+    return row;
+  }));
+  el<HTMLButtonElement>('openReview').disabled = !allRows().length || intake;
+  el<HTMLButtonElement>('pick').disabled = intake || !ready;
+  el<HTMLButtonElement>('deleteSaved').disabled = intake;
+}
+async function reconsider(c: Capture, screen: Screen) {
+  if (intake)
+    return;
+  intake = true;
+  renderCaptures();
+  try {
+    captures.set(c.sha, await inspectScreenshot(c.file, c.sha, learning, screen));
+  }
+  catch (error) {
+    c.message = errorText(error);
+  }
+  finally {
+    intake = false;
+    renderCaptures();
+  }
+}
+async function importFiles(files: File[], fromReview: boolean) {
+  if (!ready || intake || !files.length)
+    return;
+  const status = fromReview ? 'reviewStatus' : 'intakeStatus';
+  if (files.length > 12) {
+    setStatus(status, '1回に12枚まで選択できます。「スクショを追加」で続けられます。', true);
+    return;
+  }
+  intake = true;
+  renderCaptures();
+  el<HTMLButtonElement>('moreScreenshots').disabled = true;
+  const messages: string[] = [];
+  let added = 0, duplicates = 0;
+  try {
+    for (const [i, file] of files.entries()) {
+      setStatus(status, `画像を読み取り中 ${i + 1} / ${files.length}`);
+      try {
+        if (file.size > 40 * 1024 * 1024)
+          throw new Error('40 MiBを超えています。');
+        const sha = await imageDigest(file);
+        if (captures.has(sha)) {
+          duplicates++;
+          continue;
+        }
+        const capture = await inspectScreenshot(file, sha, learning);
+        captures.set(sha, capture);
+        added++;
+      }
+      catch (error) {
+        messages.push(`${file.name} · ${errorText(error)}`);
+      }
+      renderCaptures();
+    }
+  }
+  finally {
+    intake = false;
+    el<HTMLButtonElement>('moreScreenshots').disabled = false;
+    renderCaptures();
+    const unresolved = [...captures.values()].filter(c => !c.rows.length).length;
+    setStatus(status, [`${added}枚を追加`, duplicates ? `同じ画像${duplicates}枚を除外` : '', unresolved ? `${unresolved}枚はスクショ取込で確認してください` : '', ...messages].filter(Boolean).join('。'), !!messages.length);
+    if (view === 'review')
+      renderReview();
+  }
+}
+function manualRow(c: Capture) {
+  if (!c.screen)
+    return;
+  const key = `${c.sha}:manual-${++manualIndex}`;
+  const base = { key, source: c.file.name, sha: c.sha, row: -1, column: manualIndex, preview: c.preview, code: '', count: null, verified: false };
+  const row: Reading = c.screen === 'items' ? { ...base, screen: c.screen, values: [] }
+    : { ...base, screen: c.screen, values: Array(slotCount[c.screen === 'normal' ? 'normal' : 'append']).fill(null) };
+  showEditor([row], () => { c.rows.push(row); renderCaptures(); });
+}
+function displayKind(kind: typeof reviewKind, rows: Reading[]) {
+  return rows.filter(row => kind === 'items' ? row.screen === 'items' : row.screen !== 'items' && (kind === 'servant' || modeOf(row) === kind));
+}
+function groupRows(rows: Reading[]) {
+  const result = new Map<string, Reading[]>();
+  for (const row of rows) {
+    const key = row.code || row.key;
+    const bucket = result.get(key) ?? [];
+    bucket.push(row);
+    result.set(key, bucket);
+  }
+  return [...result.values()];
+}
+function applicable<T>(rows: Reading[], value: (row: Reading) => T | null | undefined) {
+  const verified = rows.filter(r => r.verified && value(r) != null);
+  return (verified.length ? verified : rows).map(value).filter((v): v is T => v != null);
+}
+function combinedValues(rows: Reading[], mode: SkillMode) {
+  return Array.from({ length: slotCount[mode] }, (_, i) => { const values = applicable(rows, r => r.values[i]); return values.length ? Math.max(1, ...values) : null; });
+}
+function stockCount(rows: Reading[]) {
+  const values = new Set(applicable(rows, r => r.count));
+  return values.size === 1 ? [...values][0] : null;
+}
+function table(headers: (string | HTMLElement)[], rows: (string | HTMLElement)[][], columns: string[] = []) {
+  const out = node('table'), head = node('thead'), header = node('tr'), body = node('tbody');
+  headers.forEach((h, i) => { const th = node('th', '', columns[i]); th.scope = 'col'; th.append(h); header.append(th); });
+  head.append(header);
+  rows.forEach(values => {
+    const line = node('tr');
+    values.forEach((value, i) => { const cell = node('td', '', columns[i]); cell.append(value); line.append(cell); });
+    body.append(line);
+  });
+  out.append(head, body);
+  return out;
+}
+function renderReview() {
+  const rows = allRows(), visible = displayKind(reviewKind, rows), groups = groupRows(visible);
+  for (const tab of el('reviewTabs').querySelectorAll<HTMLButtonElement>('button'))
+    tab.setAttribute('aria-pressed', String(tab.dataset.kind === reviewKind));
+  const root = el('reviewTable');
+  const items = reviewKind === 'items', stats = reviewKind === 'normal' || reviewKind === 'append';
+  const count = stats ? slotCount[reviewKind as SkillMode] : 0;
+  const headers = [items ? '素材' : 'サーヴァント', stats ? 'レベル' : items ? '所持数' : '図鑑番号'];
+  const columns = stats ? ['', 'compact-cell'] : [];
+  for (let i = 1; i <= count; i++) {
+    headers.push(`枠${i}`);
+    columns.push('desktop-only');
+  }
+  headers.push('状態');
+  const rendered = groups.map(batch => {
+    const code = batch[0].code;
+    const data = items ? stockCount(batch) : stats ? combinedValues(batch, reviewKind as SkillMode) : code || null;
+    const uncertain = !code || data === null || Array.isArray(data) && data.some(v => v === null);
+    const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' : '読み取り済み';
+    const label = code ? nameOf(code, items) : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
+    const name = button(label, () => showEditor(batch), 'table-row-button');
+    name.setAttribute('aria-label', `${label}を確認 ${batch[0].source} ${batch[0].row + 1}行 ${batch[0].column + 1}列`);
+    let value: string | HTMLElement = data === null ? '' : items ? fmt(data as number) : `No.${data}`;
+    if (stats && Array.isArray(data)) {
+      const wrap = node('span', '', 'read-levels');
+      for (const [i, value] of data.entries()) {
+        const cell = node('span', value === null ? '—' : String(value));
+        cell.setAttribute('aria-label', `${i + 1}枠目 ${value === null ? '未入力' : `Lv.${value}`}`);
+        wrap.append(cell);
+      }
+      value = wrap;
+    }
+    const cells = Array.isArray(data) ? data.map(v => v === null ? '—' : String(v)) : [];
+    return [name, value, ...cells, node('span', status, `flag${uncertain ? ' review' : ''}`)];
+  });
+  root.replaceChildren(rendered.length ? table(headers, rendered, columns) : node('p', 'この種類の読み取り結果はありません。', 'empty'));
+  const custom = plan.individuals.some(s => [...s.normalTargets, ...s.appendTargets].some(v => v !== 10));
+  const quick = el<HTMLButtonElement>('quickCalculate');
+  quick.textContent = custom ? '設定した目標で計算' : 'Lv.10で計算';
+  quick.disabled = !ready || calculating || !rows.length && !plan.individuals.length;
+}
+let editorSubmit: ((event: SubmitEvent) => void) | undefined;
+function showEditor(batch: Reading[], onSaved?: () => void) {
+  const item = batch[0].screen === 'items';
+  const fields = el('editFields'), preview = el('editPreview');
+  el('editorTitle').textContent = item ? '素材所持数を修正' : 'サーヴァント・レベルを修正';
+  setStatus('editStatus', '');
+  let active = batch[0], list: NamedEntry[] = [];
+  const discard = el<HTMLButtonElement>('discardRow');
+  discard.hidden = !!onSaved;
+  discard.onclick = () => { excluded.add(active.key); editor.close(); renderReview(); renderCaptures(); };
+  const redraw = () => {
+    const image = node('img');
+    image.src = active.preview;
+    image.alt = '選んだスクリーンショットの拡大';
+    preview.replaceChildren(image, node('p', active.source));
+    const input = node('input');
+    input.type = 'text';
+    input.required = true;
+    input.placeholder = item ? '素材名・素材ID' : 'サーヴァント名・図鑑番号';
+    input.value = active.code ? `${active.code} ${nameOf(active.code, item)}` : '';
+    input.setAttribute('list', 'editorNames');
+    const datalist = node('datalist');
+    datalist.id = 'editorNames';
+    const fillOptions = () => {
+      const text = input.value.toLocaleLowerCase().trim();
+      const matches = text ? list.filter(entry => `${entry.id} ${entry.name}`.toLocaleLowerCase().includes(text)) : list;
+      datalist.replaceChildren(...matches.slice(0, 120).map(entry => new Option(entry.name, `${entry.id} ${entry.name}`)));
+    };
+    input.oninput = fillOptions;
+    fillOptions();
+    const displayFields: HTMLElement[] = [];
+    if (batch.length > 1) {
+      const pick = node('select');
+      pick.append(...batch.map((row, i) => new Option(`${row.source}（${row.row + 1}行 ${row.column + 1}列）`, String(i))));
+      pick.value = String(batch.indexOf(active));
+      pick.onchange = () => { active = batch[Number(pick.value)]; redraw(); };
+      displayFields.push(labelled('確認する画像', pick));
+    }
+    displayFields.push(labelled(item ? '素材' : 'サーヴァント', input), datalist);
+    const number = node('input');
+    number.type = 'number';
+    number.min = '0';
+    number.step = '1';
+    number.inputMode = 'numeric';
+    number.value = String(active.count ?? '');
+    const skillFields = active.values.map(value => levelSelect(value, true));
+    if (item)
+      displayFields.push(labelled('所持数', number));
+    else {
+      const grid = node('div', '', 'edit-fields-grid');
+      grid.append(...skillFields.map((v, i) => labelled(`${modeLabel[modeOf(active)]} ${i + 1}`, v)));
+      displayFields.push(grid);
+    }
+    fields.replaceChildren(...displayFields);
+    editorSubmit = event => {
+      event.preventDefault();
+      try {
+        const raw = input.value.trim(), token = raw.match(/^\d+(?=\s|$)/)?.[0];
+        const matching = list.filter(entry => entry.name === raw);
+        const code = token ?? (matching.length === 1 ? matching[0].id : '');
+        if (!isId(code))
+          throw new Error(item ? '素材名を選ぶか素材IDを入力してください。' : 'サーヴァント名を選ぶか図鑑番号を入力してください。');
+        const count = item ? readNumber(number.value) : null;
+        if (item && count === null)
+          throw new Error('所持数を入力してください。');
+        appliedRows.delete(active);
+        active.code = code;
+        active.verified = true;
+        active.count = count;
+        active.values = skillFields.map(select => select.value ? Number(select.value) as SkillLevel : null);
+        if (!item)
+          removedServants.delete(code);
+        learnRow(active, learning);
+        if (!item)
+          active.values = active.values.map(value => value ?? 1);
+        for (const reading of allRows())
+          suggestReading(reading, learning);
+        if (onSaved)
+          onSaved();
+        save();
+        editor.close();
+        renderReview();
+        renderCaptures();
+      }
+      catch (error) {
+        setStatus('editStatus', errorText(error), true);
+      }
+    };
+    if (!list.length)
+      void loadDirectory(item).then(entries => { if (fields.contains(input)) {
+        list = entries;
+        fillOptions();
+      } }).catch(() => {
+        if (fields.contains(input))
+          setStatus('editStatus', '名前の一覧を取得できません。番号で入力できます。', true);
+      });
+  };
+  redraw();
+  editor.showModal();
+}
+function renderGoals() {
+  const list = el<HTMLSelectElement>('goalServant');
+  if (!plan.individuals.some(p => p.collectionNo === selected))
+    selected = plan.individuals[0]?.collectionNo ?? '';
+  list.replaceChildren(...plan.individuals.map(p => new Option(`${nameOf(p.collectionNo)} · No.${p.collectionNo}`, p.collectionNo)));
+  if (!selected)
+    list.append(new Option('登録済みのサーヴァントはありません', ''));
+  list.value = selected;
+  list.disabled = !selected;
+  el<HTMLButtonElement>('removeServant').disabled = !selected;
+  el<HTMLButtonElement>('bulkApply').disabled = !selected;
+  el<HTMLButtonElement>('calculate').disabled = !selected || calculating;
+  el<HTMLInputElement>('qp').value = String(plan.qp ?? '');
+  const root = el('skillGoals'), person = plan.individuals.find(p => p.collectionNo === selected);
+  if (!person) {
+    root.replaceChildren(node('p', 'スクショの読み取り結果から登録するか、「追加」でサーヴァントを選んでください。', 'empty'));
+    return;
+  }
+  root.replaceChildren(...skillModes.map(mode => {
+    const group = node('section', '', 'skill-group'), target = mode === 'normal' ? 'normalTargets' : 'appendTargets';
+    group.append(node('h2', modeLabel[mode]));
+    const head = node('div', '', 'skill-row head');
+    head.append(node('span', '枠'), node('span', '現在'), node('span', '目標'));
+    group.append(head);
+    person[mode].forEach((value, index) => {
+      const row = node('div', '', 'skill-row'), current = levelSelect(value), goal = levelSelect(person[target][index]);
+      current.setAttribute('aria-label', `${modeLabel[mode]} ${index + 1} 現在`);
+      goal.setAttribute('aria-label', `${modeLabel[mode]} ${index + 1} 目標`);
+      current.onchange = () => { person[mode][index] = Number(current.value); dirty(); };
+      goal.onchange = () => { person[target][index] = Number(goal.value); dirty(); };
+      row.append(node('span', String(index + 1)), current, goal);
+      group.append(row);
+    });
+    return group;
+  }));
+}
+function addPerson() {
+  const fields = el('editFields'), preview = el('editPreview'), input = node('input'), options = node('datalist');
+  el('editorTitle').textContent = 'サーヴァントを追加';
+  preview.replaceChildren();
+  setStatus('editStatus', '');
+  el('discardRow').hidden = true;
+  options.id = 'goalNames';
+  input.type = 'text';
+  input.required = true;
+  input.setAttribute('list', options.id);
+  input.placeholder = '名前・図鑑番号';
+  fields.replaceChildren(labelled('サーヴァント', input), options);
+  let list: NamedEntry[] = [];
+  const fill = () => {
+    const q = input.value.toLocaleLowerCase().trim();
+    options.replaceChildren(...list.filter(item => `${item.id} ${item.name}`.toLocaleLowerCase().includes(q)).slice(0, 120).map(item => new Option(item.name, `${item.id} ${item.name}`)));
+  };
+  input.oninput = fill;
+  editorSubmit = event => {
+    event.preventDefault();
+    const raw = input.value.trim(), id = raw.match(/^\d+(?=\s|$)/)?.[0] ?? list.find(n => n.name === raw)?.id;
+    if (!isId(id)) {
+      setStatus('editStatus', '名前を選ぶか図鑑番号を入力してください。', true);
+      return;
+    }
+    if (!plan.individuals.some(p => p.collectionNo === id)) {
+      plan.individuals.push(newServant(id));
+      dirty();
+    }
+    removedServants.delete(id);
+    selected = id;
+    editor.close();
+    renderGoals();
+  };
+  editor.showModal();
+  void loadDirectory(false).then(loaded => { if (fields.contains(input)) {
+    list = loaded;
+    fill();
+  } }).catch(() => { if (fields.contains(input))
+    setStatus('editStatus', '名前の一覧を取得できません。図鑑番号は入力できます。', true); });
+}
+function applyScreenshots() {
+  const rows = allRows().filter(r => r.code && (r.screen === 'items' || !removedServants.has(r.code)));
+  const pendingGroups = new Set(rows.filter(r => !appliedRows.has(r)).map(r => `${r.screen === 'items' ? 'items' : modeOf(r)}:${r.code}`));
+  const readings: ReadingValues[] = rows.filter(r => r.screen !== 'items' && pendingGroups.has(`${modeOf(r)}:${r.code}`))
+    .map(r => ({ code: r.code, mode: modeOf(r), values: r.values, verified: r.verified }));
+  applySkillReadings(plan, readings);
+  let conflicts = 0;
+  for (const group of groupRows(rows.filter(r => r.screen === 'items'))) {
+    const count = stockCount(group), code = group[0].code;
+    if (count !== null) {
+      if (pendingGroups.has(`items:${code}`))
+        plan.stock[code] = count;
+    }
+    else if (group.some(row => row.count !== null))
+      conflicts++;
+  }
+  for (const row of rows)
+    appliedRows.add(row);
+  if (pendingGroups.size)
+    dirty();
+  return { skipped: allRows().filter(r => !r.code).length, conflicts };
+}
+async function runCalculation(fromReview = false) {
+  if (!ready || calculating)
+    return;
+  const review = fromReview ? applyScreenshots() : { skipped: 0, conflicts: 0 };
+  if (!plan.individuals.length) {
+    setStatus(fromReview ? 'reviewStatus' : 'calculationStatus', '計算するサーヴァントを選んでください。', true);
+    return;
+  }
+  const started = revision;
+  calculating = true;
+  result = null;
+  showView('results');
+  setStatus('calculationStatus', '強化データを取得して計算しています…');
+  el('retryCalculation').hidden = true;
+  try {
+    const snapshot = structuredClone(plan), response = await atlas.calculate(snapshot);
+    if (started !== revision)
+      return;
+    result = response;
+    for (const row of result.resources)
+      materials.set(row.id, row.name);
+    const notices = [review.skipped ? `名前を選んでいない読み取り結果${review.skipped}件は集計外です。` : '', review.conflicts ? `所持数が食い違う素材${review.conflicts}件は反映していません。` : '', response.issues.length ? '取得できた強化データで計算しました。データを取得できなかった枠があります。' : ''];
+    setStatus('calculationStatus', notices.filter(Boolean).join(' '));
+    if (view === 'results')
+      renderResults();
+  }
+  catch (error) {
+    setStatus('calculationStatus', `計算できませんでした。${errorText(error)}`, true);
+    el('retryCalculation').hidden = false;
+  }
+  finally {
+    calculating = false;
+    if (started !== revision && view === 'results') {
+      setStatus('calculationStatus', '入力が変更されました。もう一度計算してください。');
+      renderResults();
+    }
+    if (view === 'review')
+      renderReview();
+    if (view === 'goals')
+      renderGoals();
+  }
+}
+function renderResults() {
+  const root = el('resultData');
+  if (!result) {
+    root.replaceChildren(calculating ? node('p', '') : button('必要素材を計算', () => void runCalculation(), 'secondary'));
+    return;
+  }
+  const resources = result.resources.filter(r => r.type !== 'svtCoin');
+  const missing = resources.filter(r => (r.shortage ?? 0) > 0).length;
+  const metrics = node('div', '', 'metrics');
+  const metric = (title: string, detail: string) => { const div = node('div', '', 'metric'); div.append(node('strong', title), node('p', detail)); return div; };
+  metrics.append(metric(`不足素材 ${missing}種類`, '所持数を入力した素材のうち'), metric(result.qp.shortage === null ? '必要QP ' + fmt(result.qp.required) : '不足QP ' + fmt(result.qp.shortage), `必要 ${fmt(result.qp.required)}${result.qp.owned === null ? '' : ' · 所持 ' + fmt(result.qp.owned)}`));
+  const panel = node('div', '', 'table-panel');
+  const data = resources.map(r => {
+    const input = node('input');
+    input.className = 'resource-input';
+    input.type = 'number';
+    input.min = '0';
+    input.step = '1';
+    input.inputMode = 'numeric';
+    input.value = String(r.owned ?? '');
+    input.placeholder = '入力';
+    input.setAttribute('aria-label', `${r.name}の所持数`);
+    input.onchange = () => {
+      try {
+        const value = readNumber(input.value);
+        plan.stock[r.id] = value;
+        r.owned = value;
+        r.shortage = value === null ? null : Math.max(0, r.required - value);
+        save();
+        renderResults();
+      }
+      catch (error) {
+        setStatus('calculationStatus', errorText(error), true);
+        input.value = String(r.owned ?? '');
+      }
+    };
+    const shortage = node('span', fmt(r.shortage), r.shortage ? 'flag shortage' : '');
+    return [r.name, fmt(r.required), input, shortage];
+  });
+  panel.append(data.length ? table(['素材', '必要数', '所持数', '不足数'], data) : node('p', 'この目標の計算結果に素材はありません。', 'empty'));
+  const extra = node('div', '', 'result-details');
+  const detail = (title: string, content: HTMLElement) => { const d = node('details'); d.append(node('summary', title), content); return d; };
+  const breakdown = node('ul');
+  for (const row of result.breakdown)
+    breakdown.append(node('li', `${row.name ?? `No.${row.collectionNo}`} · ${fmt(row.qp)} QP${row.items.length ? ' · ' + row.items.filter(i => i.type !== 'svtCoin').map(i => `${i.name} ${fmt(i.amount)}`).join('、') : ''}`));
+  extra.append(detail('通常・アペンド別の内訳', table(['項目', '通常', 'アペンド'], [['QP', fmt(result.qp.normalRequired), fmt(result.qp.appendRequired)], ...resources.map(r => [r.name, fmt(r.normalRequired), fmt(r.appendRequired)])])), detail('サーヴァント別の内訳', breakdown));
+  root.replaceChildren(metrics, node('h2', '素材の内訳'), panel, extra);
+  el('retryCalculation').hidden = true;
+}
+picks.onchange = () => { const files = [...(picks.files ?? [])]; picks.value = ''; void importFiles(files, nextPickerReview); };
+on('pick', 'click', () => chooseFiles());
+on('moreScreenshots', 'click', () => chooseFiles(true));
+on('openReview', 'click', () => { const rows = allRows(); reviewKind = rows.some(r => r.screen === 'normal') ? 'normal' : rows.some(r => r.screen !== 'items') ? 'append' : 'items'; showView('review'); });
+on('reviewTabs', 'click', event => { const target = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-kind]'); if (target) {
+  reviewKind = target.dataset.kind as typeof reviewKind;
+  renderReview();
+} });
+on('drop', 'dragover', event => { event.preventDefault(); el('drop').classList.add('is-dragging'); });
+on('drop', 'dragleave', () => el('drop').classList.remove('is-dragging'));
+on('drop', 'drop', event => { event.preventDefault(); el('drop').classList.remove('is-dragging'); void importFiles([...(event as DragEvent).dataTransfer?.files ?? []], false); });
+on('editForm', 'submit', event => editorSubmit?.(event as SubmitEvent));
+on('closeEditor', 'click', () => editor.close());
+on('goalServant', 'change', () => { selected = el<HTMLSelectElement>('goalServant').value; renderGoals(); });
+on('addServant', 'click', () => { if (ready)
+  addPerson(); });
+on('removeServant', 'click', () => { if (!selected)
+  return; removedServants.add(selected); plan.individuals = plan.individuals.filter(p => p.collectionNo !== selected); dirty(); renderGoals(); });
+on('qp', 'change', () => { try {
+  plan.qp = readNumber(el<HTMLInputElement>('qp').value);
+  dirty();
+}
+catch (error) {
+  setStatus('saveStatus', errorText(error), true);
+} });
+const normalBulk = levelSelect(10), appendBulk = levelSelect(10);
+el('bulkFields').append(labelled('通常', normalBulk), labelled('アペンド', appendBulk));
+on('bulkApply', 'click', () => { if (!plan.individuals.length)
+  return; for (const p of plan.individuals) {
+  p.normalTargets.fill(Number(normalBulk.value));
+  p.appendTargets.fill(Number(appendBulk.value));
+} dirty(); renderGoals(); });
+on('calculate', 'click', () => void runCalculation());
+on('quickCalculate', 'click', () => void runCalculation(true));
+on('retryCalculation', 'click', () => void runCalculation());
+on('settings', 'click', () => { if (ready)
+  settings.showModal(); });
+on('closeSettings', 'click', () => settings.close());
+on('backupOut', 'click', () => downloadJson(plan, 'fgo-skill-plan.json'));
+on('backupPick', 'click', () => el('backupIn').click());
+on('backupIn', 'change', async () => {
+  const input = el<HTMLInputElement>('backupIn'), file = input.files?.[0];
+  input.value = '';
+  if (!file)
+    return;
+  try {
+    if (file.size > 8 * 1024 * 1024)
+      throw new Error('計画JSONは8 MiB以内です。');
+    const next = workflowPlan(JSON.parse(await file.text()));
+    if (!confirm('現在の計画を、このJSONで置き換えますか？'))
+      return;
+    plan = next;
+    removedServants.clear();
+    appliedRows = new WeakSet();
+    dirty();
+    showView(view);
+    setStatus('settingsStatus', '計画を読み込みました。');
+  }
+  catch (error) {
+    setStatus('settingsStatus', `計画JSONを読み込めませんでした。${errorText(error)}`, true);
+  }
+});
+on('deleteSaved', 'click', () => {
+  if (intake)
+    return;
+  if (!confirm('このブラウザの育成計画と読み取り用の参照を削除しますか？'))
+    return;
+  plan = emptyPlan();
+  learning = emptyLearning();
+  captures.clear();
+  excluded.clear();
+  removedServants.clear();
+  appliedRows = new WeakSet();
+  dirty();
+  void saving.then(() => setStatus('settingsStatus', '保存データを削除しました。'), () => setStatus('settingsStatus', '保存データを削除できませんでした。', true));
+  renderCaptures();
+  showView('import');
+});
+window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
+(async () => {
+  try {
+    const stored = await readWorkflow();
+    plan = stored.plan;
+    learning = loadLearning(stored.learning);
+  }
+  catch {
+    setStatus('intakeStatus', '保存済みデータを読み込めませんでした。', true);
+  }
+  ready = true;
+  renderCaptures();
+  showView(location.hash.slice(1));
+})();
