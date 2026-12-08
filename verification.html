@@ -17,6 +17,7 @@
       <label class="label-wrap"><span>確認する画像を選ぶ</span><input id="auditScreenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
       <p>通常スキル、アペンドスキル、素材所持数の一覧に対応しています。</p>
       <div class="row-actions">
+        <label><input id="auditStartBlank" type="checkbox">空欄から始める（精度測定用）</label>
         <button id="auditTruthPick" class="secondary" type="button">保存した入力内容を開く</button>
         <input id="auditTruthIn" type="file" accept=".json,application/json" hidden>
         <button id="auditRefPick" class="secondary" type="button">顔の照合データを読み込む</button>
@@ -32,7 +33,7 @@
           <option value="append">アペンドスキル一覧</option><option value="exchange">アペンド切り替え画面</option>
           <option value="items">マイルームの素材所持数一覧</option>
         </select></label>
-        <label class="label-wrap"><span>この画像を使う目的</span><select id="auditSplit"><option value="holdout">認識精度を測る</option><option value="tuning">読み取りを調整する</option></select></label>
+        <label class="label-wrap"><span>入力方法</span><select id="auditSplit"><option value="tuning">読み取った候補を確認・修正</option><option value="holdout">空欄から入力して精度を測る</option></select></label>
         <label class="label-wrap"><span>読み取り一覧に出なかったカードの数</span><input id="auditMissed" type="number" inputmode="numeric" min="0" max="100" step="1" value="0"></label>
         <div class="row-actions">
           <label><input id="auditShowRead" type="checkbox">自動で読み取った値を表示</label>
@@ -42,8 +43,11 @@
       </div>
       <p id="auditDetection" class="status" role="status"></p>
       <p id="auditMaterialStatus" class="status" role="status" hidden></p>
-      <p class="status">精度を測るときは、自動で読み取った値を表示する前に、画像に写っている値を入力します。</p>
+      <p id="auditEntryHelp" class="status"></p>
       <div id="auditCards" class="audit-cards"></div>
+      <div id="auditConfirmRow" class="row-actions audit-confirm" hidden>
+        <button id="auditConfirm" type="button">この画像の入力を確定</button>
+      </div>
       <datalist id="auditNames"></datalist>
       <datalist id="auditMaterials"></datalist>
     </section>

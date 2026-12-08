@@ -779,17 +779,21 @@ try:
         verification.on('pageerror',lambda e:errors.append(str(e)))
         verification.set_viewport_size({'width':375,'height':812})
         verification.goto(origin+'/dist/verification.html')
+        verification.locator('#auditStartBlank').check()
         verification.locator('#auditScreenshots').set_input_files([synthetic,plain])
         expect(verification.locator('#auditStatus')).to_contain_text('2枚を追加')
         expect(verification.locator('#auditDetection')).to_contain_text('通常スキルでカード')
         expect(verification.locator('.audit-readout')).to_have_count(0)
         verification.locator('#auditScreen').select_option('normal')
         card=verification.locator('.audit-card').first
+        expect(card.get_by_label('スキル1')).to_have_value('')
         card.get_by_label('画像に写っているサーヴァント').fill('268')
-        card.get_by_label('画像のスキル 1枠目').select_option('0')
-        card.get_by_label('画像のスキル 2枠目').select_option('10')
-        verification.locator('#auditShowRead').check()
-        expect(verification.locator('.audit-readout').first).to_contain_text('読み取り結果')
+        card.get_by_label('スキル1').fill('0')
+        card.get_by_label('スキル1').press('Enter')
+        expect(card.get_by_label('スキル2')).to_be_focused()
+        card.get_by_label('スキル2').fill('10')
+        card.get_by_label('スキル2').press('Enter')
+        expect(verification.locator('#auditShowRead')).to_be_disabled()
         assert verification.evaluate('document.documentElement.scrollWidth===innerWidth')
         with verification.expect_download() as exported_truth:
             verification.locator('#auditTruthOut').click()
@@ -809,26 +813,29 @@ try:
         verification.locator('#auditTruthIn').set_input_files({'name':'truth.json','mimeType':'application/json','buffer':original_truth})
         expect(verification.locator('#auditStatus')).to_contain_text('1枚分')
         verification.locator('#auditScreenshots').set_input_files(synthetic)
-        expect(verification.locator('.audit-card').first.get_by_label('画像のスキル 1枠目')).to_have_value('0')
-        expect(verification.locator('.audit-card').first.get_by_label('画像のスキル 2枠目')).to_have_value('10')
+        expect(verification.locator('.audit-card').first.get_by_label('スキル1')).to_have_value('－')
+        expect(verification.locator('.audit-card').first.get_by_label('スキル2')).to_have_value('10')
         verification.locator('#auditScreenshots').set_input_files(sample)
         expect(verification.locator('#auditCapture option')).to_have_count(2)
         verification.locator('#auditScreen').select_option('append')
         verification.locator('#auditRetry').click()
         expect(verification.locator('#auditDetection')).to_contain_text('選んだ画面として読み直しました')
-        expect(verification.locator('.audit-card').first.get_by_label('画像のスキル 5枠目')).to_be_enabled()
+        expect(verification.locator('.audit-card').first.get_by_label('スキル5')).to_be_enabled()
 
         # A correct zero balance is distinct from an empty quantity, and material OCR stays local.
         verification.locator('#auditScreenshots').set_input_files({'name':'verification-items.png','mimeType':'image/png','buffer':base64.b64decode(widescreen)})
         expect(verification.locator('#auditDetection')).to_contain_text('素材所持数でカード')
-        verification.locator('#auditScreen').select_option('items')
+        expect(verification.locator('#auditScreen')).to_have_value('items')
         expect(verification.locator('#auditMaterials option',has_text='架空の素材')).to_have_count(1)
         item_card=verification.locator('.audit-card').first
-        item_card.get_by_label('画像に写っている素材名').fill('架空の素材')
+        expect(item_card.get_by_label('画像に写っている素材名')).to_have_value('架空の素材',timeout=25000)
+        expect(item_card.get_by_label('画像に写っている所持数')).to_have_value('98')
         item_card.get_by_label('画像に写っている所持数').fill('0')
         verification.locator('#auditShowRead').check()
         expect(verification.locator('.audit-readout').first).to_contain_text('素材名：架空の素材',timeout=25000)
         expect(verification.locator('.audit-readout').first).to_contain_text('所持数：98')
+        expect(item_card.get_by_label('画像に写っている所持数')).to_have_value('0')
+        verification.locator('#auditConfirm').click()
         with verification.expect_download() as item_truth:
             verification.locator('#auditTruthOut').click()
         item_values=next(image for image in json.loads(item_truth.value.path().read_bytes())['images'] if image['screen']=='items')['cards'][0]
@@ -839,8 +846,8 @@ try:
         assert read_item['candidates']==['701'] and read_item['count']==98
         with verification.expect_download() as item_summary:
             verification.locator('#auditSummaryOut').click()
-        material_summary=json.loads(item_summary.value.path().read_bytes())['splits']['holdout']
-        assert material_summary['material']['correct']==1 and material_summary['quantities']['wrong']==1
+        material_summary=json.loads(item_summary.value.path().read_bytes())['splits']['tuning']
+        assert material_summary['material']['correct']>=1 and material_summary['quantities']['wrong']==1,material_summary
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors

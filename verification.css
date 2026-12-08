@@ -9,7 +9,15 @@
 .audit-card img { width: 88px; height: auto; border-radius: .5rem; }
 .audit-card p { margin: 0 0 .4rem; }
 .audit-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(75px, 1fr)); gap: .45rem; }
-.audit-field input[type="checkbox"], .audit-settings input[type="checkbox"] { width: auto; min-height: auto; margin-right: .3rem; vertical-align: middle; }
+.audit-levels[data-slots="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.audit-levels[data-slots="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.audit-levels[data-slots] input { min-width: 0; padding-inline: .2rem; text-align: center; font-variant-numeric: tabular-nums; }
+.audit-levels[data-slots] .label-wrap { text-align: center; }
+.audit-card input[data-suggested] { border-color: #7c9fc5; background: #edf5ff; }
+.audit-card .audit-readout { grid-column: 1 / -1; }
+.audit-confirm { margin-top: .75rem; }
+.audit-confirm[hidden] { display: none; }
+.verification input[type="checkbox"] { width: auto; min-height: auto; margin-right: .3rem; vertical-align: middle; }
 .audit-summary { margin-top: 1rem; }
 .audit-summary .row-actions { margin-top: .8rem; }
 .audit-summary table { width: 100%; font-variant-numeric: tabular-nums; }
