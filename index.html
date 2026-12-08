@@ -30,7 +30,7 @@
         <div class="actions"><button id="openReview" type="button" disabled>読み取り結果を見る</button></div>
       </section>
       <section id="review" class="view" aria-labelledby="reviewTitle" hidden>
-        <div class="heading"><div><h1 id="reviewTitle">読み取り結果</h1><p>行を選ぶと、画像と値を確認して修正できます。</p></div><button id="moreScreenshots" class="secondary" type="button">＋ スクショを追加</button></div>
+        <div class="heading"><h1 id="reviewTitle">読み取り結果</h1><button id="moreScreenshots" class="secondary" type="button">＋ スクショを追加</button></div>
         <p id="reviewStatus" class="status" role="status"></p>
         <div id="reviewTabs" class="switcher" aria-label="表示する結果">
           <button data-kind="servant" type="button">サーヴァント</button>
@@ -39,15 +39,15 @@
           <button data-kind="items" type="button">素材</button>
         </div>
         <div id="reviewTable" class="table-panel"></div>
-        <div class="actions"><p>通常・アペンドの初期目標はLv.10です。</p><button id="quickCalculate" type="button" disabled>Lv.10で計算</button></div>
+        <div class="actions"><p>未開放のスキルはLv.1として計算します。</p><button id="quickCalculate" type="button" disabled>Lv.10で計算</button></div>
       </section>
       <section id="goals" class="view" aria-labelledby="goalsTitle" hidden>
-        <div class="heading"><div><h1 id="goalsTitle">育成目標</h1><p>サーヴァントを選び、現在と目標のレベルを編集します。</p></div></div>
+        <div class="heading"><h1 id="goalsTitle">育成目標</h1></div>
         <div class="goals-grid">
           <aside class="panel">
             <h2>サーヴァント</h2><label for="goalServant">編集するサーヴァント</label><select id="goalServant"></select>
             <div class="row-actions"><button id="addServant" class="secondary" type="button">追加</button><button id="removeServant" class="quiet" type="button">一覧から外す</button></div>
-            <label for="qp">所持QP</label><input id="qp" type="number" min="0" step="1" inputmode="numeric" placeholder="入力しない場合は空欄">
+            <label for="qp">所持QP</label><input id="qp" type="number" min="0" step="1" inputmode="numeric">
             <h2>目標を一括指定</h2><div id="bulkFields" class="bulk-fields"></div><button id="bulkApply" class="secondary" type="button">目標を一括で適用</button>
           </aside>
           <div class="panel" id="skillGoals"></div>
@@ -55,7 +55,7 @@
         <div class="actions"><p id="saveStatus" class="status" role="status"></p><button id="calculate" type="button">必要素材を計算</button></div>
       </section>
       <section id="results" class="view" aria-labelledby="resultsTitle" hidden>
-        <div class="heading"><div><h1 id="resultsTitle">計算結果</h1><p>素材の所持数を入力すると、不足数が更新されます。</p></div><a class="button secondary" href="#goals">育成目標を変更</a></div>
+        <div class="heading"><h1 id="resultsTitle">計算結果</h1><a class="button secondary" href="#goals">育成目標を変更</a></div>
         <p id="calculationStatus" class="status" role="status"></p><button id="retryCalculation" class="secondary" type="button" hidden>再試行</button>
         <div id="resultData"></div>
       </section>

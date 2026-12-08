@@ -26,6 +26,7 @@ export type Reading = {
   screen: SkillScreen;
   portrait?: PortraitFeatures;
   outline?: Outline;
+  outlineScreen?: SkillScreen;
 });
 export type Capture = {
   file: File;
@@ -147,12 +148,19 @@ export function suggestReading(row: Reading, pack: Learning) {
       return;
     const mode = skillMode(row.screen);
     const learned = pack[mode].examples;
-    const primary = suggestOutlinedRow(row.outline, row.screen, learned);
-    const alternate = row.screen === 'append' ? suggestOutlinedRow(row.outline, 'exchange', learned) : [];
-    const fallback = primary.some(value => value === null) ? suggestOutlinedRow(row.outline, row.screen, genericSkillTemplates()) : [];
+    const outline = row.outline;
+    const read = (screen: SkillScreen) => {
+      const values = suggestOutlinedRow(outline, screen, learned);
+      if (values.every(value => value !== null)) return values;
+      const fallback = suggestOutlinedRow(outline, screen, genericSkillTemplates());
+      return values.map((value, i) => value ?? fallback[i] ?? null);
+    };
+    const primary = read(row.screen);
+    const alternate = row.screen === 'append' ? read('exchange') : [];
     const preferExchange = alternate.filter(value => value !== null).length > primary.filter(value => value !== null).length;
+    row.outlineScreen = preferExchange ? 'exchange' : row.screen;
     row.values = row.values.map((value, i) => {
-      const candidate = value ?? (preferExchange ? alternate[i] : primary[i]) ?? fallback[i] ?? null;
+      const candidate = value ?? (preferExchange ? alternate[i] : primary[i]) ?? null;
       return candidate === 0 ? 1 : candidate;
     });
   }
@@ -219,7 +227,7 @@ export function learnRow(row: Reading, pack: Learning) {
     if (!row.outline || row.values.some(value => value === null))
       return;
     const mode = skillMode(row.screen);
-    pack[mode] = addOutlineExamples(pack[mode], trainOutlinedRow(row.outline, row.screen, row.values as SkillLevel[]));
+    pack[mode] = addOutlineExamples(pack[mode], trainOutlinedRow(row.outline, row.outlineScreen ?? row.screen, row.values as SkillLevel[]));
     return;
   }
   if (row.icon)

@@ -570,8 +570,9 @@ try:
         coin={'id':801,'name':'架空のコイン','type':'svtCoin'}
         normal={str(level):{'qp':100,'items':[{'item':material,'amount':1}]} for level in range(1,10)}
         append={str(level):{'qp':200,'items':[]} for level in range(1,10)}
+        early_servants=[{'id':i,'collectionNo':i,'name':f'テスト{i}','type':'normal'} for i in range(1,141)]
         routes={
-            '/export/JP/basic_servant.json':[{'id':501,'collectionNo':268,'name':'検証サーヴァント','type':'normal'}],
+            '/export/JP/basic_servant.json':early_servants+[{'id':501,'collectionNo':268,'name':'検証サーヴァント','type':'normal'}],
             '/export/JP/nice_item.json':[material,coin],
             '/nice/JP/servant/268':{'id':501,'collectionNo':268,'name':'検証サーヴァント',
                                    'skillMaterials':normal,'appendSkillMaterials':append,
@@ -600,6 +601,8 @@ try:
         expect(app.locator('#intakeStatus')).to_contain_text('2枚を追加',timeout=15000)
         expect(app.locator('#captures')).to_contain_text('通常スキル')
         expect(app.locator('#captures select')).to_have_count(1)
+        expect(app.locator('#captures select option')).to_have_text(
+            ['画面の種類を選ぶ','通常スキル','アペンドスキル','素材所持数'])
         assert api_calls==[]
         app.locator('#openReview').click()
         expect(app.locator('#reviewTable th.desktop-only')).to_have_count(3)
@@ -609,7 +612,13 @@ try:
         assert app.evaluate('document.documentElement.scrollWidth===innerWidth')
         app.set_viewport_size({'width':1200,'height':900})
         app.locator('#reviewTable tbody button').first.click()
-        app.get_by_label('サーヴァント',exact=True).fill('268')
+        servant=app.get_by_label('サーヴァント',exact=True)
+        choices=app.get_by_label('サーヴァントの候補')
+        expect(choices.locator('option')).to_have_count(141)
+        servant.fill('２６８')
+        expect(choices.locator('option')).to_have_text(['No.268 検証サーヴァント'])
+        choices.select_option('268')
+        expect(app.get_by_label('通常スキル 3',exact=True).locator('option')).to_have_count(10)
         app.get_by_label('通常スキル 1',exact=True).select_option('7')
         app.get_by_label('通常スキル 2',exact=True).select_option('5')
         app.get_by_role('button',name='この内容で確定').click()
@@ -631,7 +640,29 @@ try:
         count.press('Tab')
         expect(app.locator('#resultData')).to_contain_text('不足素材 1種類')
         expect(app.locator('#resultData .shortage')).to_have_text('17')
+        app.locator('a[data-view="import"]').click()
+        app.locator('#captures article').filter(has_text='unknown-layout.png').locator('select').select_option('items')
+        app.get_by_role('button',name='画像を見て手入力').click()
+        material_search=app.get_by_label('素材',exact=True)
+        material_choices=app.get_by_label('素材の候補')
+        expect(material_choices.locator('option')).to_have_text(['架空の素材'])
+        material_search.fill('701')
+        app.get_by_label('所持数',exact=True).fill('0')
+        app.get_by_role('button',name='この内容で確定').click()
+        expect(app.locator('#editStatus')).to_contain_text('素材名を検索')
+        material_search.fill('架空')
+        material_choices.select_option('701')
+        expect(material_search).to_have_value('架空の素材')
+        app.get_by_role('button',name='この内容で確定').click()
+        app.locator('a[data-view="review"]').click()
+        app.locator('#reviewTabs button[data-kind="items"]').click()
+        expect(app.locator('#reviewTable')).to_contain_text('架空の素材')
+        expect(app.locator('#reviewTable')).not_to_contain_text('701')
+        expect(app.locator('#review')).to_contain_text('未開放のスキルはLv.1として計算します。')
         app.locator('a[data-view="goals"]').click()
+        app.locator('#addServant').click()
+        expect(app.get_by_label('サーヴァントの候補').locator('option')).to_have_count(141)
+        app.locator('#closeEditor').click()
         expect(app.get_by_label('通常スキル 1 現在')).to_have_value('7')
         expect(app.get_by_label('アペンドスキル 5 現在')).to_have_value('1')
         expect(app.get_by_label('アペンドスキル 5 目標')).to_have_value('10')

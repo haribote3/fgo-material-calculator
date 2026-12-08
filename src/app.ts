@@ -39,15 +39,13 @@ const readNumber = (value: string): number | null => {
   return n;
 };
 const modeLabel = { normal: '通常スキル', append: 'アペンドスキル' };
-const types: Record<Screen, string> = { normal: '通常スキル', append: 'アペンドスキル', exchange: 'アペンド切り替え', items: '素材所持数' };
+const types = { normal: '通常スキル', append: 'アペンドスキル', items: '素材所持数' } as const;
 const modeOf = (row: Reading): SkillMode => row.screen === 'normal' ? 'normal' : 'append';
 const levels = Array.from({ length: 10 }, (_, i) => i + 1);
-function levelSelect(value: number | null, empty = false) {
+function levelSelect(value: number | null) {
   const select = node('select');
-  if (empty)
-    select.append(new Option('Lv.1として計算', ''));
   select.append(...levels.map(l => new Option(`Lv.${l}`, String(l))));
-  select.value = value ? String(value) : empty ? '' : '1';
+  select.value = String(value || 1);
   return select;
 }
 const atlas = new AtlasData();
@@ -65,7 +63,7 @@ const allRows = () => [...captures.values()].flatMap(c => c.rows).filter(r => !e
 const picks = el<HTMLInputElement>('screenshots');
 const editor = el<HTMLDialogElement>('rowEditor');
 const settings = el<HTMLDialogElement>('preferences');
-const nameOf = (code: string, items = false) => (items ? materials : people).get(code) ?? (items ? `素材 ${code}` : `No.${code}`);
+const nameOf = (code: string, items = false) => (items ? materials : people).get(code) ?? (items ? '素材名を確認' : `No.${code}`);
 async function loadDirectory(items: boolean) {
   const list = await (items ? atlas.itemList() : atlas.servantList());
   for (const entry of list)
@@ -95,7 +93,7 @@ function showView(target: string) {
       link.removeAttribute('aria-current');
   }
   if (view === 'review')
-    renderReview();
+    showReview();
   if (view === 'goals') {
     renderGoals();
     if (plan.individuals.length)
@@ -119,13 +117,14 @@ function renderCaptures() {
     preview.src = c.preview;
     preview.alt = '';
     const info = node('div');
-    info.append(node('div', c.file.name, 'capture-name'), node('p', [c.screen && types[c.screen], c.message].filter(Boolean).join(' · ')));
+    const kind = c.screen === 'exchange' ? 'append' : c.screen;
+    info.append(node('div', c.file.name, 'capture-name'), node('p', [kind && types[kind], c.message].filter(Boolean).join(' · ')));
     if (c.screen && !c.rows.length)
       info.append(button('画像を見て手入力', () => manualRow(c), 'quiet'));
     row.append(preview, info);
     if (!c.screen || !c.rows.length) {
       const select = typeSelect();
-      select.value = c.screen ?? '';
+      select.value = kind ?? '';
       select.disabled = intake;
       select.onchange = () => { if (select.value)
         void reconsider(c, select.value as Screen); };
@@ -246,6 +245,80 @@ function table(headers: (string | HTMLElement)[], rows: (string | HTMLElement)[]
   out.append(head, body);
   return out;
 }
+function showReview() {
+  renderReview();
+  const items = reviewKind === 'items';
+  const names = items ? materials : people;
+  if (displayKind(reviewKind, allRows()).some(row => row.code && !names.has(row.code))) {
+    void loadDirectory(items).then(() => { if (view === 'review') renderReview(); }).catch(() => {});
+  }
+}
+
+function directoryPicker(items: boolean, initialCode = '') {
+  const label = items ? '素材' : 'サーヴァント';
+  const names = items ? materials : people;
+  const input = node('input');
+  input.type = 'search';
+  input.placeholder = items ? '素材名で検索' : '名前・図鑑番号で検索';
+  const choices = node('select');
+  choices.size = 5;
+  choices.disabled = true;
+  const fields = [labelled(label, input), labelled(`${label}の候補`, choices)];
+  const normalize = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase();
+  let list: NamedEntry[] = [];
+  let selectedCode = initialCode;
+  input.value = names.get(initialCode) ?? (items ? '' : initialCode);
+  const draw = (entries: NamedEntry[], emptyLabel = '該当する候補がありません') => {
+    choices.replaceChildren(...entries.map(({id, name}) => new Option(items ? name : `No.${id} ${name}`, id)));
+    choices.disabled = entries.length === 0;
+    if (!entries.length)
+      choices.append(new Option(emptyLabel, '', true, true));
+    else
+      choices.value = selectedCode;
+  };
+  const filter = () => {
+    const query = normalize(input.value);
+    draw(list.filter(entry => normalize(entry.name).includes(query) || (!items && entry.id.startsWith(query))));
+  };
+  draw([], '読み込み中…');
+  input.oninput = () => {
+    selectedCode = '';
+    filter();
+  };
+  choices.onchange = () => {
+    selectedCode = choices.value;
+    input.value = names.get(selectedCode) ?? '';
+  };
+  return {
+    fields,
+    async load() {
+      try {
+        list = await loadDirectory(items);
+        if (!input.isConnected) return;
+        if (selectedCode) {
+          input.value = names.get(selectedCode) ?? input.value;
+          draw(list);
+        } else {
+          filter();
+        }
+      } catch {
+        if (!input.isConnected) return;
+        draw([], '名前の一覧を取得できません');
+        setStatus('editStatus', items ? '素材の一覧を取得できません。開き直して再試行してください。' : '名前の一覧を取得できません。図鑑番号は入力できます。', true);
+      }
+    },
+    code() {
+      const raw = normalize(input.value);
+      const matches = list.filter(entry => normalize(entry.name) === raw);
+      const code = selectedCode || (!items && raw.match(/^\d+(?=\s|$)/)?.[0]) || (matches.length === 1 ? matches[0].id : '');
+      if (!isId(code)) {
+        throw new Error(items ? '素材名を検索して候補を選んでください。' : '名前を検索して候補を選ぶか、図鑑番号を入力してください。');
+      }
+      return code;
+    }
+  };
+}
+
 function renderReview() {
   const rows = allRows(), visible = displayKind(reviewKind, rows), groups = groupRows(visible);
   for (const tab of el('reviewTabs').querySelectorAll<HTMLButtonElement>('button'))
@@ -293,7 +366,7 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
   const fields = el('editFields'), preview = el('editPreview');
   el('editorTitle').textContent = item ? '素材所持数を修正' : 'サーヴァント・レベルを修正';
   setStatus('editStatus', '');
-  let active = batch[0], list: NamedEntry[] = [];
+  let active = batch[0];
   const discard = el<HTMLButtonElement>('discardRow');
   discard.hidden = !!onSaved;
   discard.onclick = () => { excluded.add(active.key); editor.close(); renderReview(); renderCaptures(); };
@@ -302,21 +375,7 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
     image.src = active.preview;
     image.alt = '選んだスクリーンショットの拡大';
     preview.replaceChildren(image, node('p', active.source));
-    const input = node('input');
-    input.type = 'text';
-    input.required = true;
-    input.placeholder = item ? '素材名・素材ID' : 'サーヴァント名・図鑑番号';
-    input.value = active.code ? `${active.code} ${nameOf(active.code, item)}` : '';
-    input.setAttribute('list', 'editorNames');
-    const datalist = node('datalist');
-    datalist.id = 'editorNames';
-    const fillOptions = () => {
-      const text = input.value.toLocaleLowerCase().trim();
-      const matches = text ? list.filter(entry => `${entry.id} ${entry.name}`.toLocaleLowerCase().includes(text)) : list;
-      datalist.replaceChildren(...matches.slice(0, 120).map(entry => new Option(entry.name, `${entry.id} ${entry.name}`)));
-    };
-    input.oninput = fillOptions;
-    fillOptions();
+    const picker = directoryPicker(item, active.code);
     const displayFields: HTMLElement[] = [];
     if (batch.length > 1) {
       const pick = node('select');
@@ -325,14 +384,14 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
       pick.onchange = () => { active = batch[Number(pick.value)]; redraw(); };
       displayFields.push(labelled('確認する画像', pick));
     }
-    displayFields.push(labelled(item ? '素材' : 'サーヴァント', input), datalist);
+    displayFields.push(...picker.fields);
     const number = node('input');
     number.type = 'number';
     number.min = '0';
     number.step = '1';
     number.inputMode = 'numeric';
     number.value = String(active.count ?? '');
-    const skillFields = active.values.map(value => levelSelect(value, true));
+    const skillFields = active.values.map(levelSelect);
     if (item)
       displayFields.push(labelled('所持数', number));
     else {
@@ -344,11 +403,7 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
     editorSubmit = event => {
       event.preventDefault();
       try {
-        const raw = input.value.trim(), token = raw.match(/^\d+(?=\s|$)/)?.[0];
-        const matching = list.filter(entry => entry.name === raw);
-        const code = token ?? (matching.length === 1 ? matching[0].id : '');
-        if (!isId(code))
-          throw new Error(item ? '素材名を選ぶか素材IDを入力してください。' : 'サーヴァント名を選ぶか図鑑番号を入力してください。');
+        const code = picker.code();
         const count = item ? readNumber(number.value) : null;
         if (item && count === null)
           throw new Error('所持数を入力してください。');
@@ -356,7 +411,10 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
         active.code = code;
         active.verified = true;
         active.count = count;
-        active.values = skillFields.map(select => select.value ? Number(select.value) as SkillLevel : null);
+        active.values = skillFields.map((select, i) => {
+          const level = Number(select.value) as SkillLevel;
+          return active.values[i] === null && level === 1 ? null : level;
+        });
         if (!item)
           removedServants.delete(code);
         learnRow(active, learning);
@@ -375,14 +433,7 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
         setStatus('editStatus', errorText(error), true);
       }
     };
-    if (!list.length)
-      void loadDirectory(item).then(entries => { if (fields.contains(input)) {
-        list = entries;
-        fillOptions();
-      } }).catch(() => {
-        if (fields.contains(input))
-          setStatus('editStatus', '名前の一覧を取得できません。番号で入力できます。', true);
-      });
+    void picker.load();
   };
   redraw();
   editor.showModal();
@@ -424,45 +475,31 @@ function renderGoals() {
   }));
 }
 function addPerson() {
-  const fields = el('editFields'), preview = el('editPreview'), input = node('input'), options = node('datalist');
+  const fields = el('editFields'), preview = el('editPreview');
+  const picker = directoryPicker(false);
   el('editorTitle').textContent = 'サーヴァントを追加';
   preview.replaceChildren();
   setStatus('editStatus', '');
   el('discardRow').hidden = true;
-  options.id = 'goalNames';
-  input.type = 'text';
-  input.required = true;
-  input.setAttribute('list', options.id);
-  input.placeholder = '名前・図鑑番号';
-  fields.replaceChildren(labelled('サーヴァント', input), options);
-  let list: NamedEntry[] = [];
-  const fill = () => {
-    const q = input.value.toLocaleLowerCase().trim();
-    options.replaceChildren(...list.filter(item => `${item.id} ${item.name}`.toLocaleLowerCase().includes(q)).slice(0, 120).map(item => new Option(item.name, `${item.id} ${item.name}`)));
-  };
-  input.oninput = fill;
+  fields.replaceChildren(...picker.fields);
   editorSubmit = event => {
     event.preventDefault();
-    const raw = input.value.trim(), id = raw.match(/^\d+(?=\s|$)/)?.[0] ?? list.find(n => n.name === raw)?.id;
-    if (!isId(id)) {
-      setStatus('editStatus', '名前を選ぶか図鑑番号を入力してください。', true);
-      return;
+    try {
+      const id = picker.code();
+      if (!plan.individuals.some(p => p.collectionNo === id)) {
+        plan.individuals.push(newServant(id));
+        dirty();
+      }
+      removedServants.delete(id);
+      selected = id;
+      editor.close();
+      renderGoals();
+    } catch (error) {
+      setStatus('editStatus', errorText(error), true);
     }
-    if (!plan.individuals.some(p => p.collectionNo === id)) {
-      plan.individuals.push(newServant(id));
-      dirty();
-    }
-    removedServants.delete(id);
-    selected = id;
-    editor.close();
-    renderGoals();
   };
   editor.showModal();
-  void loadDirectory(false).then(loaded => { if (fields.contains(input)) {
-    list = loaded;
-    fill();
-  } }).catch(() => { if (fields.contains(input))
-    setStatus('editStatus', '名前の一覧を取得できません。図鑑番号は入力できます。', true); });
+  void picker.load();
 }
 function applyScreenshots() {
   const rows = allRows().filter(r => r.code && (r.screen === 'items' || !removedServants.has(r.code)));
@@ -583,7 +620,7 @@ on('moreScreenshots', 'click', () => chooseFiles(true));
 on('openReview', 'click', () => { const rows = allRows(); reviewKind = rows.some(r => r.screen === 'normal') ? 'normal' : rows.some(r => r.screen !== 'items') ? 'append' : 'items'; showView('review'); });
 on('reviewTabs', 'click', event => { const target = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-kind]'); if (target) {
   reviewKind = target.dataset.kind as typeof reviewKind;
-  renderReview();
+  showReview();
 } });
 on('drop', 'dragover', event => { event.preventDefault(); el('drop').classList.add('is-dragging'); });
 on('drop', 'dragleave', () => el('drop').classList.remove('is-dragging'));
