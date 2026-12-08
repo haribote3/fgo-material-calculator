@@ -52,6 +52,7 @@ const blankStarts = new Set<string>();
 const drafts = new WeakMap<Answer, Map<string, CardDraft>>();
 const names = new Map<string, string>();
 const materialNames = new Map<string, string>();
+const materialChoiceLabels = new Map<string, string>();
 const visibleNames = new Map<Capture['rows'][number], () => void>();
 let references = emptyServantReferences();
 let busy = false;
@@ -94,7 +95,9 @@ function answerSheet(): AnswerSheet {
 function updateSummary() {
   const host = el('auditSummary');
   const expected = answerSheet(), observed = report();
-  el<HTMLButtonElement>('auditTruthOut').disabled = !expected.images.length;
+  const saveTruth = el<HTMLButtonElement>('auditTruthOut');
+  saveTruth.disabled = !expected.images.length;
+  saveTruth.textContent = expected.images.length ? `入力した正解を保存（${expected.images.length}枚）` : '入力した正解を保存';
   el<HTMLButtonElement>('auditReportOut').disabled = !observed.images.length;
   el<HTMLButtonElement>('auditSummaryOut').disabled = !expected.images.length || !observed.images.length;
   if (!observed.images.length || !expected.images.length) {
@@ -165,6 +168,7 @@ function quantityInputValue(text: string): number | null | undefined {
 }
 
 const levelText = (value: SkillLevel | null) => value === 0 ? '－' : String(value ?? '');
+const normalizeName = (value: string) => value.normalize('NFKC').trim();
 const candidateId = (row: Capture['rows'][number]) =>
   (row.code || (row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0])) ?? null;
 
@@ -206,7 +210,7 @@ function numericInput() {
 function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'], answer?: Answer, recorded?: CardAnswer, existingDraft?: CardDraft) {
   const card = node('article', '', 'panel audit-card');
   const item = row.screen === 'items';
-  const knownNames = item ? materialNames : names;
+  const knownNames = item ? materialChoiceLabels : names;
   const prefill = answer?.split === 'tuning' && !recorded;
   const draft = existingDraft ?? {bounds};
   const preview = node('img');
@@ -276,10 +280,10 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
 
   function readValues(): CardAnswer | null {
     const common = {bounds, falseDetection: rejected.checked};
-    const id = rejected.checked ? null : currentId;
     if (rejected.checked) {
       return item ? {...common, item: null, count: null} : {...common, servant: null, levels: slots.map(() => null)};
     }
+    const id = readName();
     if (!name.reportValidity()) return null;
     if (item) {
       const count = quantityInputValue(quantity.value);
@@ -310,14 +314,26 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     }
   }
 
-  name.onchange = () => {
-    const value = name.value.normalize('NFKC').trim();
+  function readName() {
+    if (!nameEdited) return currentId;
+    const value = normalizeName(name.value);
     const numeric = item ? undefined : value.match(/^([1-9]\d*)(?=\s|$)/)?.[1];
-    const matches = [...knownNames].filter(([, entry]) => entry.normalize('NFKC') === value);
+    const matches = [...knownNames].filter(([, entry]) => normalizeName(entry) === value);
     const id = numeric ?? (matches.length === 1 ? matches[0][0] : null);
-    currentId = isId(id) ? id : null;
-    const message = item ? '素材名を候補から選んでください。' : '候補から選ぶか、図鑑番号を入力してください。';
-    name.setCustomValidity(!value || currentId ? '' : message);
+    if (!value || isId(id)) {
+      name.setCustomValidity('');
+      return id;
+    }
+    const ambiguous = item && [...materialNames.values()].some(entry => normalizeName(entry) === value);
+    const message = item ? (ambiguous ? '同名の素材が複数あります。番号付きの候補を選んでください。' : '素材名を候補から選んでください。')
+      : '候補から選ぶか、図鑑番号を入力してください。';
+    name.setCustomValidity(message);
+    return null;
+  }
+
+  name.onchange = () => {
+    nameEdited = true;
+    currentId = readName();
     if (!name.reportValidity()) return;
     delete name.dataset.suggested;
     save({id: currentId});
@@ -528,7 +544,10 @@ async function suggestNames() {
   try {
     const people = await atlas.servantList();
     for (const {id, name} of people) names.set(id, name);
-    el('auditNames').replaceChildren(...people.map(({id, name}) => new Option(name, `${id} ${name}`)));
+    el('auditNames').replaceChildren(...people.map(({id, name}) => {
+      const label = `${id} ${name.trim()}`;
+      return new Option(label, label);
+    }));
     refreshNames();
   } catch {
     namesStarted = false;
@@ -555,9 +574,17 @@ async function readMaterialNames() {
   try {
     inform('素材名の一覧を読み込んでいます…');
     const items = await atlas.itemList();
-    for (const {id, name} of items) materialNames.set(id, name);
-    const distinctNames = new Set(items.map(({name}) => name));
-    el('auditMaterials').replaceChildren(...[...distinctNames].map(name => new Option(name)));
+    const labelCounts = new Map<string, number>();
+    for (const {id, name} of items) {
+      materialNames.set(id, name.trim());
+      const normalized = normalizeName(name);
+      labelCounts.set(normalized, (labelCounts.get(normalized) ?? 0) + 1);
+    }
+    for (const {id, name} of items) {
+      const label = labelCounts.get(normalizeName(name)) === 1 ? name.trim() : `${name.trim()}（No.${id}）`;
+      materialChoiceLabels.set(id, label);
+    }
+    el('auditMaterials').replaceChildren(...[...materialChoiceLabels.values()].map(label => new Option(label, label)));
     refreshNames();
     if (pending.length) {
       const matchName = materialNameCandidates(items);

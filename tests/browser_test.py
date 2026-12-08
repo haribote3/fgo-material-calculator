@@ -775,6 +775,10 @@ try:
         assert saved_icon['id']=='268' and saved_icon['variant'].startswith('face-icon:')
 
         # Dedicated verification page: input independent answers, export, then resume with the same files.
+        routes['/export/JP/nice_item.json'].extend([
+            {'id':702,'name':'共通の素材　','type':'item'},
+            {'id':703,'name':'共通の素材','type':'item'},
+        ])
         verification=workflow.new_page()
         verification.on('pageerror',lambda e:errors.append(str(e)))
         verification.set_viewport_size({'width':375,'height':812})
@@ -788,7 +792,9 @@ try:
         verification.locator('#auditScreen').select_option('normal')
         card=verification.locator('.audit-card').first
         expect(card.get_by_label('スキル1')).to_have_value('')
-        card.get_by_label('画像に写っているサーヴァント').fill('268')
+        servant_choice=verification.locator('#auditNames option[value="268 検証サーヴァント"]')
+        expect(servant_choice).to_have_text('268 検証サーヴァント')
+        card.get_by_label('画像に写っているサーヴァント').fill(servant_choice.get_attribute('value'))
         card.get_by_label('スキル1').fill('0')
         card.get_by_label('スキル1').press('Enter')
         expect(card.get_by_label('スキル2')).to_be_focused()
@@ -841,11 +847,23 @@ try:
         expect(verification.locator('.audit-readout').first).to_contain_text('素材名：架空の素材',timeout=25000)
         expect(verification.locator('.audit-readout').first).to_contain_text('所持数：98')
         expect(item_card.get_by_label('画像に写っている所持数')).to_have_value('0')
+        expect(verification.locator('#auditMaterials option',has_text='共通の素材')).to_have_count(2)
+        selected_material=verification.locator('#auditMaterials option[value="共通の素材（No.703）"]')
+        chosen_field=verification.locator('.audit-card').nth(1).get_by_label('画像に写っている素材名')
+        chosen_field.fill('共通の素材')
+        chosen_field.press('Tab')
+        assert '同名の素材' in chosen_field.evaluate('input => input.validationMessage')
+        chosen_field.fill(selected_material.get_attribute('value'))
+        chosen_field.press('Tab')
+        assert chosen_field.evaluate('input => input.validity.valid')
         verification.locator('#auditConfirm').click()
         with verification.expect_download() as item_truth:
             verification.locator('#auditTruthOut').click()
-        item_values=next(image for image in json.loads(item_truth.value.path().read_bytes())['images'] if image['screen']=='items')['cards'][0]
-        assert item_values['item']=='701' and item_values['count']==0
+        saved_images=json.loads(item_truth.value.path().read_bytes())['images']
+        assert json.loads(original_truth)['images'][0] in saved_images
+        expect(verification.locator('#auditTruthOut')).to_contain_text(f'（{len(saved_images)}枚）')
+        item_values=next(image for image in saved_images if image['screen']=='items')['cards']
+        assert item_values[0]['item']=='701' and item_values[0]['count']==0 and item_values[1]['item']=='703'
         with verification.expect_download() as item_report:
             verification.locator('#auditReportOut').click()
         read_item=next(image for image in json.loads(item_report.value.path().read_bytes())['images'] if image['screen']=='items')['cards'][0]
