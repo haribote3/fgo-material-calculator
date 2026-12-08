@@ -1,9 +1,10 @@
 import { emptyPlan, type Plan } from './material-core.js';
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
-import { AtlasData, applySkillReadings, newServant, readWorkflow, saveWorkflow, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode } from './workflow-data.js';
+import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, newServant, readWorkflow, saveWorkflow, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode } from './workflow-data.js';
 import { emptyLearning, faceIconReference, inspectScreenshot, learnRow, loadLearning, savedServantReferences, suggestReading, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
+import { materialNameCandidates, startMaterialNameOcr } from './material-name-ocr.js';
 import type { Screen } from './layout-core.js';
 import type { SkillLevel } from './skill-core.js';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -198,7 +199,7 @@ async function importFiles(files: File[], fromReview: boolean) {
     const unresolved = [...captures.values()].filter(c => !c.rows.length).length;
     setStatus(status, [`${added}枚を追加`, duplicates ? `同じ画像${duplicates}枚を除外` : '', unresolved ? `${unresolved}枚はスクショ取込で確認してください` : '', ...messages].filter(Boolean).join('。'), !!messages.length);
     if (view === 'review')
-      renderReview();
+      showReview();
   }
 }
 function manualRow(c: Capture) {
@@ -252,6 +253,47 @@ function showReview() {
   const names = items ? materials : people;
   if (displayKind(reviewKind, allRows()).some(row => row.code && !names.has(row.code))) {
     void loadDirectory(items).then(() => { if (view === 'review') renderReview(); }).catch(() => {});
+  }
+  if (items) void readItemNames();
+}
+
+let materialOcrRunning = false;
+const namesChecked = new WeakSet<Reading>();
+type ItemReading = Extract<Reading, {screen: 'items'}>;
+async function readItemNames() {
+  if (materialOcrRunning) return;
+  const pending = allRows().filter((row): row is ItemReading =>
+    row.screen === 'items' && !!row.namePreview && !row.code && !namesChecked.has(row));
+  if (!pending.length) return;
+  materialOcrRunning = true;
+  let worker: Awaited<ReturnType<typeof startMaterialNameOcr>> | undefined;
+  let failed = false;
+  const status = (message: string, error = false) => {
+    el('itemNameStatus').hidden = reviewKind !== 'items' || !message;
+    setStatus('itemNameStatus', message, error);
+  };
+  try {
+    status('素材名の読み取りを準備中…');
+    const matchName = materialNameCandidates(await loadDirectory(true));
+    worker = await startMaterialNameOcr();
+    for (const [i, row] of pending.entries()) {
+      if (row.verified || row.code) continue;
+      status(`素材名を読み取り中 ${i + 1} / ${pending.length}`);
+      const {data} = await worker.recognize(row.namePreview!);
+      namesChecked.add(row);
+      if (!row.verified && !row.code) row.materialCandidateIds = matchName(data.text, data.confidence);
+    }
+    status('');
+  } catch {
+    failed = true;
+    status('素材名を読み取れませんでした。候補一覧から選べます。', true);
+  } finally {
+    if (worker) await worker.terminate().catch(() => {});
+    materialOcrRunning = false;
+    if (view === 'review' && reviewKind === 'items') {
+      renderReview();
+      if (!failed) void readItemNames();
+    }
   }
 }
 
@@ -329,6 +371,7 @@ function renderReview() {
     tab.setAttribute('aria-pressed', String(tab.dataset.kind === reviewKind));
   const root = el('reviewTable');
   const items = reviewKind === 'items', stats = reviewKind === 'normal' || reviewKind === 'append';
+  el('itemNameStatus').hidden = !items || !el('itemNameStatus').textContent;
   const count = stats ? slotCount[reviewKind as SkillMode] : 0;
   const headers = [items ? '素材' : 'サーヴァント', stats ? 'レベル' : items ? '所持数' : '図鑑番号'];
   const columns = stats ? ['', 'compact-cell'] : [];
@@ -344,8 +387,10 @@ function renderReview() {
       row.screen === 'items' && row.countCandidate !== undefined ? [row.countCandidate] : []));
     const uncertain = !code || data === null || Array.isArray(data) && data.some(v => v === null);
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' : '読み取り済み';
-    const hasCandidates = batch[0].screen !== 'items' && batch[0].candidateIds?.length;
-    const label = code ? nameOf(code, items) : hasCandidates ? '候補を確認' : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
+    const row = batch[0];
+    const candidate = row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0];
+    const label = code ? nameOf(code, items) : candidate ?
+      (items ? `${nameOf(candidate, true)}（候補）` : '候補を確認') : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
     const name = button(label, () => showEditor(batch), 'table-row-button');
     name.setAttribute('aria-label', `${label} ${batch[0].source} ${batch[0].row + 1}行 ${batch[0].column + 1}列`);
     let value: string | HTMLElement = data === null ? '' : items ? fmt(data as number) : `No.${data}`;
@@ -393,11 +438,11 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
     const picker = directoryPicker(item, active.code);
     const displayFields: HTMLElement[] = [];
     const candidates = node('div');
-    const ids = active.screen === 'items' || active.verified ? [] : active.candidateIds ?? [];
+    const ids = active.verified ? [] : (active.screen === 'items' ? active.materialCandidateIds : active.candidateIds) ?? [];
     const drawCandidates = () => {
       const actions = node('div', '', 'row-actions');
-      actions.append(...ids.map(id => button(nameOf(id), () => picker.choose(id), 'secondary')));
-      candidates.replaceChildren(node('h3', 'サーヴァントの読み取り候補'), actions);
+      actions.append(...ids.map(id => button(nameOf(id, item), () => picker.choose(id), 'secondary')));
+      candidates.replaceChildren(node('h3', item ? '素材名の読み取り候補' : 'サーヴァントの読み取り候補'), actions);
     };
     if (batch.length > 1) {
       const pick = node('select');
@@ -703,14 +748,26 @@ on('servantFacesIn', 'change', async () => {
   input.value = '';
   if (!files.length) return;
   try {
-    if (files.length > 30) throw new Error('一度に30枚まで選べます。');
+    if (files.length > 100) throw new Error('一度に100枚まで選べます。');
     const incoming = emptyServantReferences();
-    for (const file of files) {
-      const id = file.name.match(/^(?:No\.?\s*)?([1-9]\d*)(?:-\d+)?\.(?:png|jpe?g|webp)$/i)?.[1];
-      if (!id) throw new Error(`${file.name} のファイル名を図鑑番号にしてください。`);
-      incoming.centered.push(await faceIconReference(file, id));
+    const entries = files.map(file => ({file, ...classifyFaceFilename(file.name)}));
+    const directory = entries.some(entry => entry.asset)
+      ? await loadDirectory(false).catch((): NamedEntry[] => []) : [];
+    let skipped = 0;
+    for (const [index, {file, id, asset}] of entries.entries()) {
+      setStatus('servantRefsStatus', `顔アイコンを読み込み中 ${index + 1} / ${files.length}`);
+      const number = id ?? (asset ? atlasFaceCollectionNo(asset, directory) : undefined);
+      if (!number) { skipped++; continue; }
+      try {
+        incoming.centered.push(await faceIconReference(file, number));
+      } catch {
+        skipped++;
+      }
     }
+    if (!incoming.centered.length)
+      throw new Error('図鑑番号と対応する正方形の画像が見つかりませんでした。');
     await addServantReferences(incoming);
+    if (skipped) el('servantRefsStatus').append(` ${skipped}枚は図鑑番号または画像を確認できませんでした。`);
   } catch (error) {
     setStatus('servantRefsStatus', `顔アイコンを追加できませんでした。${errorText(error)}`, true);
   }

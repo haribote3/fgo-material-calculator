@@ -2,6 +2,19 @@
 import base64, functools, http.server, json, os, pathlib, struct, threading, zlib
 from playwright.sync_api import sync_playwright, expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
+# Synthetic Japanese label, rendered once so browser CI needs no CJK font.
+ITEM_LABEL_PNG=(
+    'iVBORw0KGgoAAAANSUhEUgAAAHgAAAAYBAMAAADDviS7AAAAElBMVEUmIRsmIRsmIRsmIRsmIRsmIRtRukivAAAABX'
+    'RSTlMDYfT7nc1q4IQAAAIhSURBVDjLjVRBdqswDJQdH8AheA8k3gdo99CIfaH4/lf5kmxDaPLfqxYKMTP2aCQD8NdQ'
+    '9vgQf3R1AJ2q9+QNZlr5cYOgKStEHP9PVufz+VJT4tPMvJFNoFg5LwBhi8jJO7q8PB/JCqcbruYboAFYED0iZ+F6gt'
+    'evsucn2c5CJq8AV1D0cuIXU+jm0guGFBcs+4U8EXwndxtZh5GW9coYv1UjZaL8uUOEb2S1CpmPmGbQtOztQbbCx4Jn'
+    '8jfcBlFhMpkgdyETQf1Ycd5VYnZ0m+0+SatUYNn0Ut/NithJDUOWrefUjjlKjUELToCaH1VPxgypVVBQUuR2I5uyl1'
+    'xI8ifpf/RcgGMnTQ1mzKP3EC1f0qDJRt8i2ZAXSwR1La800e2nqfrKCxCJTSZfrwNXJMV+tPRk2hfyc/jEk2Q6Sz2T'
+    'NmtsyXg3bOMZfjiRTkwRJcs4RNnF2tl4titnqrJL44lIRTID9uG2UrMIigOlPofYPWh4gVrhkk8X3++6cwm0M3smfe'
+    '5D6Jsr5ZVngshkdapZNae6eyHr2Yi93BLMQzJZVxGZZzaRp+pUXdrfZBVCmzpPgTyeIyjQXAcXH8nlwgQ//na+WEh1'
+    'GarUZl0pL/eTviQm3ypDg0EEE959SXz4EPyn5ZOV3E9zh3STiVRHQhGHdJ9hmRrZUY7kWyUu5G8Yj26dTyulbXujn4'
+    'IxOmIS+dKHDDFH7NvYP728i76Rpn8VeXelKtKkKwAAAABJRU5ErkJggg=='
+)
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self,*args): pass
 
@@ -574,7 +587,7 @@ try:
         append={str(level):{'qp':200,'items':[]} for level in range(1,10)}
         early_servants=[{'id':i,'collectionNo':i,'name':f'テスト{i}','type':'normal'} for i in range(1,141)]
         routes={
-            '/export/JP/basic_servant.json':early_servants+[{'id':501,'collectionNo':268,'name':'検証サーヴァント','type':'normal'}],
+            '/export/JP/basic_servant.json':early_servants+[{'id':100100,'collectionNo':268,'name':'検証サーヴァント','type':'normal'}],
             '/export/JP/nice_item.json':[material,coin],
             '/nice/JP/servant/268':{'id':501,'collectionNo':268,'name':'検証サーヴァント',
                                    'skillMaterials':normal,'appendSkillMaterials':append,
@@ -582,6 +595,7 @@ try:
                                    'coin':{'item':coin}},
         }
         api_calls=[]
+        unexpected_external=[]
         def app_route(route):
             url=route.request.url
             if url.startswith(origin+'/'):
@@ -590,6 +604,7 @@ try:
                 api_calls.append((route.request.method,url[len(api):],route.request.post_data))
                 route.fulfill(json=routes[url[len(api):]],headers={'access-control-allow-origin':'*'})
             else:
+                unexpected_external.append(url)
                 route.abort()
         workflow.route('**/*',app_route)
         app=workflow.new_page()
@@ -721,7 +736,10 @@ try:
         app.locator('a[data-view="goals"]').click()
         expect(app.locator('#goalServant')).to_be_disabled()
         app.locator('a[data-view="import"]').click()
-        widescreen=app.evaluate("""() => {
+        widescreen=app.evaluate("""async labelPng => {
+            const label=new Image();
+            label.src='data:image/png;base64,'+labelPng;
+            await label.decode();
             const image=document.createElement('canvas');
             image.width=1258; image.height=707;
             const ctx=image.getContext('2d');
@@ -731,27 +749,32 @@ try:
                 ctx.fillStyle='#cec6a5';ctx.fillRect(x,114,420,126);
                 ctx.fillStyle='#435b83';ctx.fillRect(x+130,165,278,65);
                 ctx.fillStyle='#fff';ctx.fillText(value,x+361,216);
+                ctx.drawImage(label,x+137,119);
             }
             return image.toDataURL().split(',')[1];
-        }""")
+        }""",ITEM_LABEL_PNG)
         app.locator('#screenshots').set_input_files({'name':'16-9-items.png','mimeType':'image/png','buffer':base64.b64decode(widescreen)})
         expect(app.locator('#captures')).to_contain_text('素材所持数')
         app.locator('#openReview').click()
         expect(app.locator('#reviewTable')).to_contain_text('98')
         expect(app.locator('#reviewTable')).to_contain_text('56')
+        expect(app.locator('#reviewTable .table-row-button').first).to_have_text('架空の素材（候補）',timeout=25000)
         app.locator('#reviewTable tbody button').first.click()
         expect(app.get_by_alt_text('所持数の切り出し')).to_be_visible()
         expect(app.get_by_label('所持数',exact=True)).to_have_value('98')
+        app.locator('#rowEditor').get_by_role('button',name='架空の素材',exact=True).click()
+        expect(app.get_by_label('素材',exact=True)).to_have_value('架空の素材')
         app.locator('#closeEditor').click()
         app.locator('#settings').click()
         app.get_by_text('サーヴァント識別データ',exact=True).click()
-        app.locator('#servantFacesIn').set_input_files({'name':'268-2.png','mimeType':'image/png','buffer':png(size=128)})
+        app.locator('#servantFacesIn').set_input_files({'name':'f_1001002.png','mimeType':'image/png','buffer':png(size=128)})
         expect(app.locator('#servantRefsStatus')).to_contain_text('1件追加')
         with app.expect_download() as imported_face:
             app.locator('#servantRefsOut').click()
         saved_icon=json.loads(imported_face.value.path().read_bytes())['centered'][0]
         assert saved_icon['id']=='268' and saved_icon['variant'].startswith('face-icon:')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
+        assert not unexpected_external,unexpected_external
         assert not errors,errors
         print('PASS public desktop/mobile workflow, screenshot isolation, Lv.10 calculation, stock zero, autosave and JSON restore')
         print('Chromium',b.version,'; actual Atlas Academy network NOT tested')

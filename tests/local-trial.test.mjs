@@ -26,6 +26,10 @@ test('local trial serves built pages and modules from loopback', async (t) => {
   assert.match(license.headers.get('content-type'), /^text\/plain/);
   assert.equal(await license.text(), await readFile(new URL('../LICENSE', import.meta.url), 'utf8'));
 
+  const model = await fetch(`${origin}/jpn.traineddata.gz`, {method:'HEAD'});
+  assert.equal(model.status, 200);
+  assert.equal(model.headers.get('content-type'), 'application/gzip');
+
   const planner = await fetch(`${origin}/planner.html`);
   assert.equal(planner.status, 200);
   assert.match(await planner.text(), /id="demoPlanner"/);

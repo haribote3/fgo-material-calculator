@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://api.atlasacademy.io; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.atlasacademy.io; base-uri 'none'; form-action 'none'">
   <title>FGOスキル素材計算</title>
   <link rel="stylesheet" href="./app.css">
 </head>
@@ -38,6 +38,7 @@
           <button data-kind="append" type="button">アペンド</button>
           <button data-kind="items" type="button">素材</button>
         </div>
+        <p id="itemNameStatus" class="status" role="status" hidden></p>
         <div id="reviewTable" class="table-panel"></div>
         <div class="actions"><p>未開放のスキルはLv.1として計算します。</p><button id="quickCalculate" type="button" disabled>Lv.10で計算</button></div>
       </section>
@@ -79,12 +80,12 @@
         <button id="servantFacesPick" class="secondary" type="button">顔アイコンを追加</button>
         <input id="servantFacesIn" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
       </div>
-      <p>顔アイコンのファイル名は「図鑑番号.png」にします。絵柄違いには「129-2.png」のように番号を付けられます。</p>
+      <p>Atlas Academyの顔アイコンは元のファイル名で追加できます。図鑑番号で指定する場合は「129.png」や「129-2.png」の形式を使います。</p>
       <p id="servantRefsStatus" class="status" role="status"></p>
     </details>
     <hr>
     <p>FGOスキル素材計算は非公式・非営利のツールです。</p>
-    <ul><li><a href="https://api.atlasacademy.io/export/JP/" target="_blank" rel="noreferrer">Atlas Academy の日本版データ</a> · <a href="https://atlasacademy.io/about-us/" target="_blank" rel="noreferrer">データ利用条件</a></li><li><a href="./license.txt">独自コードのMITライセンス</a></li></ul>
+    <ul><li><a href="https://api.atlasacademy.io/export/JP/" target="_blank" rel="noreferrer">Atlas Academy の日本版データ</a> · <a href="https://atlasacademy.io/about-us/" target="_blank" rel="noreferrer">データ利用条件</a></li><li><a href="./license.txt">独自コードのMITライセンス</a> · <a href="./ocr-license.txt">日本語OCRのライセンス</a></li></ul>
   </dialog>
   <script type="module" src="./app.js"></script>
 </body>

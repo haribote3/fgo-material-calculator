@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - uses: actions/setup-python@v5
         with:
@@ -77,9 +77,13 @@ jobs:
           grep -Fq '未開放のスキルはLv.1として計算します。' "$RUNNER_TEMP/pages-index.html"
           grep -Fq 'id="servantRefsIn"' "$RUNNER_TEMP/pages-index.html"
           grep -Fq 'id="servantFacesIn"' "$RUNNER_TEMP/pages-index.html"
+          grep -Fq 'id="itemNameStatus"' "$RUNNER_TEMP/pages-index.html"
           curl "${curl_options[@]}" "$site/app.js" -o "$RUNNER_TEMP/pages-app.js"
           grep -Fq 'Lv.10で計算' "$RUNNER_TEMP/pages-app.js"
           curl "${curl_options[@]}" "$site/planner.html" -o "$RUNNER_TEMP/pages-planner.html"
           grep -Fq 'id="demoPlanner"' "$RUNNER_TEMP/pages-planner.html"
           curl "${curl_options[@]}" "$site/license.txt" -o "$RUNNER_TEMP/pages-license.txt"
           grep -Fxq 'MIT License' "$RUNNER_TEMP/pages-license.txt"
+          curl "${curl_options[@]}" "$site/ocr-worker.js" -o "$RUNNER_TEMP/pages-ocr-worker.js"
+          curl "${curl_options[@]}" "$site/jpn.traineddata.gz" -o "$RUNNER_TEMP/pages-jpn.gz"
+          gzip -t "$RUNNER_TEMP/pages-jpn.gz"

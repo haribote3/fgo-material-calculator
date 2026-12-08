@@ -30,15 +30,16 @@ export function createPreviewServer() {
     const pathname = request.url.split('?', 1)[0];
     const asset = pathname === '/' ? '/index.html' : pathname;
     const match = /^\/([a-z0-9][a-z0-9-]*\.(html|css|js|txt))$/.exec(asset);
-    if (!match) {
+    const model = asset === '/jpn.traineddata.gz';
+    if (!match && !model) {
       response.writeHead(404).end();
       return;
     }
 
     try {
-      const body = await readFile(new URL(match[1], buildDirectory));
+      const body = await readFile(new URL(model ? 'jpn.traineddata.gz' : match[1], buildDirectory));
       response.writeHead(200, {
-        'Content-Type': contentTypes[match[2]],
+        'Content-Type': model ? 'application/gzip' : contentTypes[match[2]],
         'Content-Length': body.length,
       }).end(request.method === 'HEAD' ? undefined : body);
     } catch (error) {

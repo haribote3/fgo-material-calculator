@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {normalizeAtlasCatalog,calculate} from '../dist/material-core.js';
-import {AtlasData,newServant} from '../dist/workflow-data.js';
+import {AtlasData,atlasFaceCollectionNo,newServant} from '../dist/workflow-data.js';
 const url='https://api.atlasacademy.io/nice/JP/servant/268';
 async function get(url){
   const res=await fetch(url,{redirect:'error',credentials:'omit',signal:AbortSignal.timeout(45000)});
@@ -28,6 +28,7 @@ console.log('PASS live released servant material data; no image requests or user
 const site=new AtlasData();
 const [people,items]=await Promise.all([site.servantList(),site.itemList()]);
 assert.ok(people.some(x=>x.id==='268'));
+assert.equal(atlasFaceCollectionNo('1001000',people),'2');
 assert.ok(items.some(x=>x.id==='6999'));
 const record=newServant('268');
 record.normal=[9,10,10];

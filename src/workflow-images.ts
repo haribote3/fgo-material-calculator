@@ -26,6 +26,8 @@ export type Reading = {
   numberOptions?: Glyph[][];
   countCandidate?: number;
   numberPreview?: string;
+  namePreview?: string;
+  materialCandidateIds?: string[];
 } | {
   screen: SkillScreen;
   portrait?: PortraitFeatures;
@@ -90,6 +92,51 @@ export async function faceIconReference(file: File, id: string): Promise<Referen
   } finally {
     icon.close();
   }
+}
+function itemNamePreview(source: ImageBitmap, rect: Rect) {
+  const image = crop(source, rect, 570, 64);
+  const ctx = image.getContext('2d')!;
+  const pixels = ctx.getImageData(0, 0, image.width, image.height);
+  const {width, height, data} = pixels;
+  let top = height, bottom = 0;
+  const columns = new Uint8Array(width);
+  for (let y = 0; y < height; y++) {
+    let dark = 0;
+    const row = new Uint8Array(width);
+    for (let x = 0; x < width; x++) {
+      const offset = (y * width + x) * 4;
+      const luma = .2126 * data[offset] + .7152 * data[offset + 1] + .0722 * data[offset + 2];
+      if (luma < 120 && data[offset + 3] >= 128) {
+        row[x] = 1;
+        dark++;
+      }
+    }
+    // The card separator can run across almost every column.
+    const textRow = dark > 1 && dark < width * .46;
+    for (let x = 0; x < width; x++) {
+      const offset = (y * width + x) * 4;
+      data.fill(textRow && row[x] ? 0 : 255, offset, offset + 3);
+      data[offset + 3] = 255;
+      if (textRow && row[x]) columns[x]++;
+    }
+    if (textRow) {
+      top = Math.min(top, y);
+      bottom = y + 1;
+    }
+  }
+  const left = columns.findIndex(ink => ink >= 2);
+  let right = left;
+  for (let x = left; x >= 0 && x < width; x++) {
+    if (columns[x] >= 2) right = x + 1;
+    if (x - right > (bottom - top) * 1.25) break;
+  }
+  if (left < 0 || right - left < 16 || bottom - top < 12) return;
+  ctx.putImageData(pixels, 0, 0);
+  const padded = canvas(right - left + 24, bottom - top + 24);
+  padded.fillStyle = '#fff';
+  padded.fillRect(0, 0, padded.canvas.width, padded.canvas.height);
+  padded.drawImage(image, left, top, right - left, bottom - top, 12, 12, right - left, bottom - top);
+  return padded.canvas.toDataURL('image/png');
 }
 function layoutScore(layout: Layout) {
   const complete = layout.cells.filter(cell => cell.complete);
@@ -275,6 +322,8 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
       let reading: Reading;
       if (screen === 'items') {
         reading = {...entry, screen, values: [], icon: localImageFeature(crop(ctx.canvas, regions.icon))};
+        const name = original({...regions.name, y: regions.name.y - 2, h: regions.name.h - 5});
+        reading.namePreview = itemNamePreview(bitmap, name);
         const digits = regions.countDigits;
         const extended = { ...digits, y: digits.y - 8, h: digits.h + 14 };
         const source = original(extended);

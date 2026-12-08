@@ -7,7 +7,20 @@ export const slotCount = { normal: 3, append: 5 };
 export type NamedEntry = {
   id: string;
   name: string;
+  atlasIds?: string[];
 };
+export function classifyFaceFilename(filename: string) {
+  const stem = filename.replace(/\.(?:png|jpe?g|webp)$/i, '');
+  if (stem === filename) return {};
+  const asset = stem.match(/^(?:f_|face_)?(\d{7,})$/i)?.[1];
+  if (asset) return {asset};
+  const id = stem.match(/^(?:No\.?\s*)?([1-9]\d{0,5})(?:-\d+)?$/i)?.[1];
+  return id ? {id} : {};
+}
+export function atlasFaceCollectionNo(asset: string, people: NamedEntry[]) {
+  const collectionNos = people.filter(person => person.atlasIds?.includes(asset.slice(0, -1))).map(person => person.id);
+  return collectionNos.length === 1 ? collectionNos[0] : undefined;
+}
 const SAVE_KEY = 'skill-workflow-v1';
 export function newServant(collectionNo: string): Individual {
   return { individualId: `svt-${collectionNo}`, collectionNo, normal: [1, 1, 1], append: [1, 1, 1, 1, 1], normalTargets: [10, 10, 10], appendTargets: [10, 10, 10, 10, 10] };
@@ -82,7 +95,12 @@ export class AtlasData {
         continue;
       if (types && !types.includes(data.type) || excluded.includes(data.type))
         continue;
-      entries.set(String(value), { id: String(value), name: data.name });
+      const id = String(value);
+      const previous = entries.get(id);
+      const entry: NamedEntry = { id, name: data.name };
+      if (key === 'collectionNo' && Number.isSafeInteger(data.id) && data.id > 0)
+        entry.atlasIds = [...new Set([...(previous?.atlasIds ?? []), String(data.id)])];
+      entries.set(id, entry);
     }
     if (!entries.size)
       throw new Error('Atlas Academyの一覧が空です。');
