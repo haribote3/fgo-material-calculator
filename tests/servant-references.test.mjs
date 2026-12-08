@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   atlasPortraitRegion, emptyServantReferences, exchangePortraitRegions, portraitRegion, rankServantReferences,
-  registerServantReference, validateServantReferences,
+  mergeServantReferences, registerServantReference, suggestServant, validateServantReferences,
 } from '../dist/servant-references.js';
 
 const hash = 'c'.repeat(64);
@@ -56,4 +56,24 @@ test('existing reference files keep their legacy crop and newly registered faces
   assert.deepEqual(rankServantReferences(query, added).map(({id}) => id), ['1']);
   assert.deepEqual(validateServantReferences(added), added);
   assert.throws(() => validateServantReferences({ schemaVersion: 1, kind: 'item', references: [] }), /サーヴァント/);
+});
+
+test('portrait suggestions expose ambiguity without assigning a servant', () => {
+  const detail = (bits, brightness) => ({...feature(bits, brightness), rgb: Array.from({length:192}, (_, i) => (i % 24) * 3 + brightness)});
+  const portrait = { centered: detail(0, 20), legacy: detail(0, 95), exchange: [detail(12, 30)] };
+  const pack = { ...emptyServantReferences(), centered: [ref('268', 'A', detail(1, 20)), ref('269', 'B', detail(12, 30))] };
+  assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:['269','268']});
+  assert.deepEqual(suggestServant({...portrait, exchange:[]}, pack), {id:'268', candidates:['268','269']});
+  assert.deepEqual(suggestServant(query, pack), {id:'', candidates:[]});
+});
+
+test('reference import keeps local corrections and older-format portraits as suggestions', () => {
+  const local = {...emptyServantReferences(), centered:[ref('268','original',close)]};
+  const incoming = {...emptyServantReferences(),
+    centered:[ref('269','original',query.centered), ref('270','other',close)],
+    legacy:[ref('271','legacy',query.legacy)]};
+  const merged = mergeServantReferences(local, incoming);
+  assert.deepEqual(merged.centered.map(entry => entry.id), ['268','270']);
+  assert.deepEqual(merged.legacy.map(entry => entry.id), ['271']);
+  assert.deepEqual(mergeServantReferences(merged, incoming), merged);
 });

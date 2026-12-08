@@ -75,6 +75,7 @@ jobs:
           grep -Fq '<title>FGOスキル素材計算</title>' "$RUNNER_TEMP/pages-index.html"
           grep -Fq 'id="screenshots"' "$RUNNER_TEMP/pages-index.html"
           grep -Fq '未開放のスキルはLv.1として計算します。' "$RUNNER_TEMP/pages-index.html"
+          grep -Fq 'id="servantRefsIn"' "$RUNNER_TEMP/pages-index.html"
           curl "${curl_options[@]}" "$site/app.js" -o "$RUNNER_TEMP/pages-app.js"
           grep -Fq 'Lv.10で計算' "$RUNNER_TEMP/pages-app.js"
           curl "${curl_options[@]}" "$site/planner.html" -o "$RUNNER_TEMP/pages-planner.html"

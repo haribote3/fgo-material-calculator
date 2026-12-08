@@ -1,7 +1,7 @@
 import { detectLayout, H, W, type Layout, type Screen } from './layout-core.js';
 import { addLocalReference, localImageFeature } from './local-references.js';
-import { featureDistances, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
-import { emptyServantReferences, exchangePortraitRegions, portraitRegion, rankServantReferences, type PortraitFeatures } from './servant-references.js';
+import { featureDistances, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
+import { emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
 import { addOutlineExamples, emptyOutlinePack, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
 import { emptyTemplates, extractCountGlyphs, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
 import { slotCount, type SkillMode } from './workflow-data.js';
@@ -25,6 +25,7 @@ export type Reading = {
 } | {
   screen: SkillScreen;
   portrait?: PortraitFeatures;
+  candidateIds?: string[];
   outline?: Outline;
   outlineScreen?: SkillScreen;
 });
@@ -38,18 +39,23 @@ export type Capture = {
 };
 export type Learning = {
   servants: Reference[];
+  legacyServants: Reference[];
   items: Reference[];
   normal: OutlinePack;
   append: OutlinePack;
   counts: TemplatePack;
 };
-export const emptyLearning = (): Learning => ({ servants: [], items: [], normal: emptyOutlinePack('normal'), append: emptyOutlinePack('append'), counts: emptyTemplates() });
+export const emptyLearning = (): Learning => ({ servants: [], legacyServants: [], items: [], normal: emptyOutlinePack('normal'), append: emptyOutlinePack('append'), counts: emptyTemplates() });
+export function savedServantReferences(pack: Learning) {
+  return { ...emptyServantReferences(), centered: pack.servants, legacy: pack.legacyServants };
+}
 export function loadLearning(value: unknown) {
   if (!value || typeof value !== 'object')
     return emptyLearning();
   const pack = value as Learning;
   try {
-    return { servants: validateLibrary(pack.servants), items: validateLibrary(pack.items), normal: validateOutlinePack(pack.normal, 'normal'), append: validateOutlinePack(pack.append, 'append'), counts: validateTemplates(pack.counts) };
+    const {centered, legacy} = validateServantReferences({...emptyServantReferences(), centered: pack.servants, legacy: pack.legacyServants ?? []});
+    return { servants: centered, legacyServants: legacy, items: validateLibrary(pack.items), normal: validateOutlinePack(pack.normal, 'normal'), append: validateOutlinePack(pack.append, 'append'), counts: validateTemplates(pack.counts) };
   }
   catch {
     return emptyLearning();
@@ -124,6 +130,13 @@ function genericSkillTemplates() {
   skillFontExamples = examples;
   return examples;
 }
+export function suggestServantIdentity(row: Reading, pack: Learning) {
+  if (row.verified || row.screen === 'items' || !row.portrait) return;
+  const {id, candidates} = suggestServant(row.portrait, savedServantReferences(pack));
+  row.code = id;
+  row.candidateIds = candidates;
+}
+
 export function suggestReading(row: Reading, pack: Learning) {
   if (row.verified)
     return;
@@ -141,9 +154,7 @@ export function suggestReading(row: Reading, pack: Learning) {
       row.count = result.candidate;
   }
   else if (row.screen !== 'items' && row.portrait) {
-    const [best, next] = rankServantReferences(row.portrait, { ...emptyServantReferences(), centered: pack.servants });
-    if (best && best.distance <= .12 && (!next || next.distance - best.distance >= .035))
-      row.code ||= best.id;
+    suggestServantIdentity(row, pack);
     if (!row.outline)
       return;
     const mode = skillMode(row.screen);
@@ -207,8 +218,8 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
     else {
       const feature = (rect: Rect) => localImageFeature(crop(ctx.canvas, rect));
       const portrait: PortraitFeatures = { centered: feature(portraitRegion(card)), legacy: feature(regions.portrait) };
-      if (screen !== 'normal')
-        portrait.exchange = exchangePortraitRegions(card).map(feature);
+      // The same small position adjustments help with scaling on either list.
+      portrait.exchange = exchangePortraitRegions(card).map(feature);
       reading = { ...entry, screen, portrait, values: Array(slotCount[skillMode(screen)]).fill(null),
         outline: outlinedPixels(ctx.getImageData(card.x, card.y, card.w, card.h).data, card.w, card.h) };
     }
@@ -222,8 +233,14 @@ export function learnRow(row: Reading, pack: Learning) {
   const variant = `${row.sha}:${row.row}:${row.column}`;
   const add = (refs: Reference[], feature: Feature) => addLocalReference(refs.filter(ref => ref.variant !== variant).slice(-3999), row.code, feature, row.sha, row.row, row.column);
   if (row.screen !== 'items') {
-    if (row.portrait)
-      pack.servants = add(pack.servants, row.portrait.centered);
+    if (row.portrait) {
+      const recent = pack.servants.filter(ref => ref.variant !== variant);
+      if (recent.length + pack.legacyServants.length >= MAX_REFS) {
+        if (recent.length) recent.shift();
+        else pack.legacyServants = pack.legacyServants.slice(1);
+      }
+      pack.servants = addLocalReference(recent, row.code, row.portrait.centered, row.sha, row.row, row.column);
+    }
     if (!row.outline || row.values.some(value => value === null))
       return;
     const mode = skillMode(row.screen);

@@ -1,5 +1,5 @@
 """Browser integration test. No real FGO data, no external network."""
-import functools, http.server, json, os, pathlib, struct, threading, zlib
+import base64, functools, http.server, json, os, pathlib, struct, threading, zlib
 from playwright.sync_api import sync_playwright, expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -108,7 +108,7 @@ try:
         # Layout: artificial cards, not actual game images.
         page.locator('#layoutLink').click()
         expect(page.locator('h1')).to_have_text('画面レイアウト検証')
-        def layout_png():
+        def layout_png(patterned=False):
             w,h=1536,707
             rows=bytearray()
             for y in range(h):
@@ -118,6 +118,8 @@ try:
                     for c in range(7):
                         x=int(211+130.8*c)
                         line[x*3:(x+116)*3]=bytes([220,205,160])*116
+                        if patterned and y%139>15:
+                            line[(x+18)*3:(x+64)*3]=bytes([15,110,165])*46
                 rows.extend(line)
             def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
             return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b'')
@@ -595,7 +597,7 @@ try:
         app.on('pageerror',lambda e:errors.append(str(e)))
         app.goto(origin+'/dist/index.html')
         expect(app.locator('#pick')).to_be_enabled()
-        synthetic={'name':'cards.png','mimeType':'image/png','buffer':layout_png()}
+        synthetic={'name':'cards.png','mimeType':'image/png','buffer':layout_png(patterned=True)}
         plain={'name':'unknown-layout.png','mimeType':'image/png','buffer':png()}
         app.locator('#screenshots').set_input_files([synthetic,plain])
         expect(app.locator('#intakeStatus')).to_contain_text('2枚を追加',timeout=15000)
@@ -611,10 +613,27 @@ try:
         expect(app.locator('#reviewTable th.desktop-only').first).to_be_hidden()
         assert app.evaluate('document.documentElement.scrollWidth===innerWidth')
         app.set_viewport_size({'width':1200,'height':900})
+        pack=app.evaluate("""async encoded => {
+            const {inspectScreenshot,emptyLearning} = await import('./workflow-images.js');
+            const bytes=Uint8Array.from(atob(encoded), b=>b.charCodeAt(0));
+            const capture=await inspectScreenshot(new File([bytes],'fixture.png'), '1'.repeat(64), emptyLearning());
+            return {schemaVersion:1,kind:'servant',references:[{id:'268',variant:'synthetic-legacy',label:'268',
+                sourceSha256:'1'.repeat(64), feature:capture.rows[0].portrait.legacy}]};
+        }""",base64.b64encode(synthetic['buffer']).decode())
+        app.locator('#settings').click()
+        app.get_by_text('サーヴァント識別データ',exact=True).click()
+        app.locator('#servantRefsIn').set_input_files({'name':'references.json','mimeType':'application/json','buffer':json.dumps(pack).encode()})
+        expect(app.locator('#servantRefsStatus')).to_contain_text('1件追加')
+        app.locator('#closeSettings').click()
+        expect(app.locator('#reviewTable tbody button').first).to_have_text('候補を確認')
+        app.locator('#quickCalculate').click()
+        expect(app.locator('#reviewStatus')).to_contain_text('計算するサーヴァントを選んでください')
         app.locator('#reviewTable tbody button').first.click()
         servant=app.get_by_label('サーヴァント',exact=True)
         choices=app.get_by_label('サーヴァントの候補')
         expect(choices.locator('option')).to_have_count(141)
+        app.locator('#rowEditor').get_by_role('button',name='検証サーヴァント',exact=True).click()
+        expect(servant).to_have_value('検証サーヴァント')
         servant.fill('２６８')
         expect(choices.locator('option')).to_have_text(['No.268 検証サーヴァント'])
         choices.select_option('268')
@@ -671,6 +690,13 @@ try:
         app.reload()
         expect(app.get_by_label('通常スキル 1 目標')).to_have_value('8')
         app.locator('#settings').click()
+        app.get_by_text('サーヴァント識別データ',exact=True).click()
+        with app.expect_download() as reference_backup:
+            app.locator('#servantRefsOut').click()
+        reference_json=json.loads(reference_backup.value.path().read_bytes())
+        assert reference_json.keys()=={'schemaVersion','kind','centered','legacy'}
+        assert [ref['id'] for ref in reference_json['centered']]==['268']
+        assert reference_json['legacy']==pack['references']
         with app.expect_download() as backup:
             app.locator('#backupOut').click()
         plan_backup=json.loads(backup.value.path().read_bytes())

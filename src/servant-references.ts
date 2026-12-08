@@ -74,3 +74,39 @@ export function rankServantReferences(features: PortraitFeatures, pack: ServantR
   }
   return rank([features.legacy], pack.legacy, .65, .18);
 }
+
+export function suggestServant(features: PortraitFeatures, pack: ServantReferences) {
+  const {rgb} = features.centered;
+  const hasDetail = rgb.some((value, i) => Math.abs(value - rgb[i % 3]) > 12);
+  if (!hasDetail) return { id: '', candidates: [] as string[] };
+
+  const centered = rank([features.centered], pack.centered, .45, .19);
+  const adjusted = features.exchange?.length ? rank(features.exchange, pack.centered, .45, .19) : [];
+  const legacy = rank([features.legacy], pack.legacy, .65, .18);
+  const bestById = new Map<string, number>();
+  for (const {id, distance} of [...centered, ...adjusted, ...legacy]) {
+    bestById.set(id, Math.min(distance, bestById.get(id) ?? Infinity));
+  }
+  const sorted = [...bestById].sort(([id1, a], [id2, b]) => a - b || Number(id1) - Number(id2));
+  const candidates = sorted.slice(0, 3).map(([id]) => id);
+  const first = centered[0];
+  // Shifted and legacy crops suggest alternatives. Automatic assignment needs a clear centered match.
+  const competitor = sorted.find(([id]) => id !== first?.id)?.[1] ?? Infinity;
+  const id = first && first.distance <= .12 && competitor - first.distance >= .035 ? first.id : '';
+  return {id, candidates};
+}
+
+export function mergeServantReferences(current: ServantReferences, incoming: ServantReferences) {
+  const merge = (local: Reference[], imported: Reference[]) => {
+    const byLocation = new Map(local.map(reference => [reference.variant, reference]));
+    for (const reference of imported) {
+      if (!byLocation.has(reference.variant)) byLocation.set(reference.variant, reference);
+    }
+    return [...byLocation.values()];
+  };
+  return validateServantReferences({
+    ...current,
+    centered: merge(current.centered, incoming.centered),
+    legacy: merge(current.legacy, incoming.legacy),
+  });
+}

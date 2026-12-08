@@ -62,7 +62,27 @@
     </main>
   </div>
   <dialog id="rowEditor" aria-labelledby="editorTitle"><form id="editForm"><div class="dialog-head"><h2 id="editorTitle">認識結果を修正</h2><button id="closeEditor" class="quiet" type="button">閉じる</button></div><div id="editPreview"></div><div id="editFields"></div><p id="editStatus" class="status" role="status"></p><div class="row-actions"><button id="discardRow" class="quiet" type="button">読み取り結果から除外</button><button type="submit">この内容で確定</button></div></form></dialog>
-  <dialog id="preferences" aria-labelledby="settingsTitle"><div class="dialog-head"><h2 id="settingsTitle">保存データと出典</h2><button id="closeSettings" class="quiet" type="button">閉じる</button></div><p>計画はこのブラウザに自動保存し、次回開いたときに復元します。</p><div class="row-actions"><button id="backupOut" class="secondary" type="button">計画JSONを書き出す</button><button id="backupPick" class="secondary" type="button">計画JSONを読み込む</button><input id="backupIn" type="file" accept=".json,application/json" hidden></div><p id="settingsStatus" class="status" role="status"></p><button id="deleteSaved" class="quiet danger" type="button">保存データを削除</button><hr><p>FGOスキル素材計算は非公式・非営利のツールです。</p><ul><li><a href="https://api.atlasacademy.io/export/JP/" target="_blank" rel="noreferrer">Atlas Academy の日本版データ</a> · <a href="https://atlasacademy.io/about-us/" target="_blank" rel="noreferrer">データ利用条件</a></li><li><a href="./license.txt">独自コードのMITライセンス</a></li></ul></dialog>
+  <dialog id="preferences" aria-labelledby="settingsTitle">
+    <div class="dialog-head"><h2 id="settingsTitle">保存データと出典</h2><button id="closeSettings" class="quiet" type="button">閉じる</button></div>
+    <p>計画はこのブラウザに自動保存し、次回開いたときに復元します。</p>
+    <div class="row-actions"><button id="backupOut" class="secondary" type="button">計画JSONを書き出す</button><button id="backupPick" class="secondary" type="button">計画JSONを読み込む</button><input id="backupIn" type="file" accept=".json,application/json" hidden></div>
+    <p id="settingsStatus" class="status" role="status"></p>
+    <button id="deleteSaved" class="quiet danger" type="button">保存データを削除</button>
+    <hr>
+    <details>
+      <summary>サーヴァント識別データ</summary>
+      <p>確認した名前と画像の特徴を別のブラウザに引き継げます。スクショはJSONに含まれません。</p>
+      <div class="row-actions">
+        <button id="servantRefsOut" class="secondary" type="button">識別JSONを書き出す</button>
+        <button id="servantRefsPick" class="secondary" type="button">識別JSONを読み込む</button>
+        <input id="servantRefsIn" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="servantRefsStatus" class="status" role="status"></p>
+    </details>
+    <hr>
+    <p>FGOスキル素材計算は非公式・非営利のツールです。</p>
+    <ul><li><a href="https://api.atlasacademy.io/export/JP/" target="_blank" rel="noreferrer">Atlas Academy の日本版データ</a> · <a href="https://atlasacademy.io/about-us/" target="_blank" rel="noreferrer">データ利用条件</a></li><li><a href="./license.txt">独自コードのMITライセンス</a></li></ul>
+  </dialog>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

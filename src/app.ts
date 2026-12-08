@@ -2,7 +2,8 @@ import { emptyPlan, type Plan } from './material-core.js';
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
 import { AtlasData, applySkillReadings, newServant, readWorkflow, saveWorkflow, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode } from './workflow-data.js';
-import { emptyLearning, inspectScreenshot, learnRow, loadLearning, suggestReading, type Capture, type Reading } from './workflow-images.js';
+import { emptyLearning, inspectScreenshot, learnRow, loadLearning, savedServantReferences, suggestReading, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
+import { mergeServantReferences, validateServantReferences } from './servant-references.js';
 import type { Screen } from './layout-core.js';
 import type { SkillLevel } from './skill-core.js';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -285,12 +286,15 @@ function directoryPicker(items: boolean, initialCode = '') {
     selectedCode = '';
     filter();
   };
-  choices.onchange = () => {
-    selectedCode = choices.value;
-    input.value = names.get(selectedCode) ?? '';
+  const choose = (id: string) => {
+    selectedCode = id;
+    choices.value = id;
+    input.value = names.get(id) ?? (items ? '' : id);
   };
+  choices.onchange = () => choose(choices.value);
   return {
     fields,
+    choose,
     async load() {
       try {
         list = await loadDirectory(items);
@@ -338,9 +342,10 @@ function renderReview() {
     const data = items ? stockCount(batch) : stats ? combinedValues(batch, reviewKind as SkillMode) : code || null;
     const uncertain = !code || data === null || Array.isArray(data) && data.some(v => v === null);
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' : '読み取り済み';
-    const label = code ? nameOf(code, items) : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
+    const hasCandidates = batch[0].screen !== 'items' && batch[0].candidateIds?.length;
+    const label = code ? nameOf(code, items) : hasCandidates ? '候補を確認' : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
     const name = button(label, () => showEditor(batch), 'table-row-button');
-    name.setAttribute('aria-label', `${label}を確認 ${batch[0].source} ${batch[0].row + 1}行 ${batch[0].column + 1}列`);
+    name.setAttribute('aria-label', `${label} ${batch[0].source} ${batch[0].row + 1}行 ${batch[0].column + 1}列`);
     let value: string | HTMLElement = data === null ? '' : items ? fmt(data as number) : `No.${data}`;
     if (stats && Array.isArray(data)) {
       const wrap = node('span', '', 'read-levels');
@@ -377,12 +382,23 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
     preview.replaceChildren(image, node('p', active.source));
     const picker = directoryPicker(item, active.code);
     const displayFields: HTMLElement[] = [];
+    const candidates = node('div');
+    const ids = active.screen === 'items' || active.verified ? [] : active.candidateIds ?? [];
+    const drawCandidates = () => {
+      const actions = node('div', '', 'row-actions');
+      actions.append(...ids.map(id => button(nameOf(id), () => picker.choose(id), 'secondary')));
+      candidates.replaceChildren(node('h3', 'サーヴァントの読み取り候補'), actions);
+    };
     if (batch.length > 1) {
       const pick = node('select');
       pick.append(...batch.map((row, i) => new Option(`${row.source}（${row.row + 1}行 ${row.column + 1}列）`, String(i))));
       pick.value = String(batch.indexOf(active));
       pick.onchange = () => { active = batch[Number(pick.value)]; redraw(); };
       displayFields.push(labelled('確認する画像', pick));
+    }
+    if (ids.length) {
+      drawCandidates();
+      displayFields.push(candidates);
     }
     displayFields.push(...picker.fields);
     const number = node('input');
@@ -420,8 +436,9 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
         learnRow(active, learning);
         if (!item)
           active.values = active.values.map(value => value ?? 1);
-        for (const reading of allRows())
-          suggestReading(reading, learning);
+        for (const reading of allRows()) {
+          if (!appliedRows.has(reading)) suggestReading(reading, learning);
+        }
         if (onSaved)
           onSaved();
         save();
@@ -433,7 +450,7 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
         setStatus('editStatus', errorText(error), true);
       }
     };
-    void picker.load();
+    void picker.load().then(() => { if (ids.length && candidates.isConnected) drawCandidates(); });
   };
   redraw();
   editor.showModal();
@@ -654,6 +671,30 @@ on('settings', 'click', () => { if (ready)
 on('closeSettings', 'click', () => settings.close());
 on('backupOut', 'click', () => downloadJson(plan, 'fgo-skill-plan.json'));
 on('backupPick', 'click', () => el('backupIn').click());
+on('servantRefsOut', 'click', () => downloadJson(savedServantReferences(learning), 'fgo-servant-references.json'));
+on('servantRefsPick', 'click', () => el('servantRefsIn').click());
+on('servantRefsIn', 'change', async () => {
+  const input = el<HTMLInputElement>('servantRefsIn'), file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 12 * 1024 * 1024) throw new Error('参照JSONは12 MiB以内です。');
+    const incoming = validateServantReferences(JSON.parse(await file.text()));
+    const next = mergeServantReferences(savedServantReferences(learning), incoming);
+    const added = next.centered.length + next.legacy.length - learning.servants.length - learning.legacyServants.length;
+    learning.servants = next.centered;
+    learning.legacyServants = next.legacy;
+    for (const reading of allRows()) {
+      if (!appliedRows.has(reading)) suggestServantIdentity(reading, learning);
+    }
+    save();
+    if (view === 'review') showReview();
+    await saving;
+    setStatus('servantRefsStatus', `サーヴァントの参照を${added}件追加しました。`);
+  } catch (error) {
+    setStatus('servantRefsStatus', `参照JSONを取り込めませんでした。${errorText(error)}`, true);
+  }
+});
 on('backupIn', 'change', async () => {
   const input = el<HTMLInputElement>('backupIn'), file = input.files?.[0];
   input.value = '';
@@ -688,6 +729,7 @@ on('deleteSaved', 'click', () => {
   removedServants.clear();
   appliedRows = new WeakSet();
   dirty();
+  setStatus('servantRefsStatus', '');
   void saving.then(() => setStatus('settingsStatus', '保存データを削除しました。'), () => setStatus('settingsStatus', '保存データを削除できませんでした。', true));
   renderCaptures();
   showView('import');
