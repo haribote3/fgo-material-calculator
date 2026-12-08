@@ -65,7 +65,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   });
   server.listen(port, host, () => {
-    console.log(`FGO素材計算 ${url}`);
+    console.log(`FGOスキル素材計算 ${url}`);
     console.log('Keep this window open while using the app. Press Ctrl+C to stop.');
     if (process.argv.includes('--open') && process.platform === 'win32') {
       execFile('rundll32.exe', ['url.dll,FileProtocolHandler', url], (error) => {

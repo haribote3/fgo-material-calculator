@@ -30,8 +30,8 @@ try:
             else: route.abort()
         ctx.route('**/*',intercept)
         page.goto(origin+'/dist/index.html')
-        expect(page).to_have_title('FGO素材計算')
-        expect(page.locator('h1')).to_have_text('FGO素材計算')
+        expect(page).to_have_title('FGOスキル素材計算')
+        expect(page.locator('h1')).to_have_text('FGOスキル素材計算')
         # Use identical artificial image buffers; no reference data.
         image={'name':'synthetic.png','mimeType':'image/png','buffer':png()}
         page.locator('#imageA').set_input_files(image);page.locator('#imageB').set_input_files(image)
