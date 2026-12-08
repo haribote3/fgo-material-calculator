@@ -12,38 +12,58 @@
 <body>
   <header class="app-bar"><a class="brand" href="./index.html">FGOスキル素材計算</a></header>
   <main class="verification">
-    <div class="heading"><h1>スクショの読み取りチェック</h1></div>
+    <h1>スクショの読み取りチェック</h1>
     <div class="panel audit-inputs">
-      <label class="label-wrap"><span>確認する画像を選ぶ</span><input id="auditScreenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
-      <p>通常スキル、アペンドスキル、素材所持数の一覧に対応しています。</p>
-      <div class="row-actions">
-        <label><input id="auditStartBlank" type="checkbox">空欄から始める（精度測定用）</label>
-        <button id="auditTruthPick" class="secondary" type="button">保存した入力内容を開く</button>
-        <input id="auditTruthIn" type="file" accept=".json,application/json" hidden>
-        <button id="auditRefPick" class="secondary" type="button">顔の照合データを読み込む</button>
-        <input id="auditRefs" type="file" accept=".json,application/json" hidden>
-      </div>
+      <label class="label-wrap audit-upload"><span>スクショを追加</span><input id="auditScreenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+      <button id="auditTruthPick" class="quiet" type="button">保存した入力を開く</button>
+      <input id="auditTruthIn" type="file" accept=".json,application/json" hidden>
       <p id="auditStatus" class="status" role="status"></p>
+      <details class="audit-options">
+        <summary>照合・検証の設定</summary>
+        <div class="row-actions">
+          <label><input id="auditStartBlank" type="checkbox">次の画像は空欄から始める</label>
+          <button id="auditRefPick" class="quiet" type="button">顔の照合データを開く</button>
+          <input id="auditRefs" type="file" accept=".json,application/json" hidden>
+        </div>
+      </details>
     </div>
     <section id="auditReview" aria-label="カードごとの正解" hidden>
       <div class="panel audit-settings">
-        <label class="label-wrap"><span>入力する画像</span><select id="auditCapture"></select></label>
-        <label class="label-wrap"><span>画像に写っている画面</span><select id="auditScreen">
-          <option value="">選んでください</option><option value="normal">通常スキル一覧</option>
-          <option value="append">アペンドスキル一覧</option><option value="exchange">アペンド切り替え画面</option>
-          <option value="items">マイルームの素材所持数一覧</option>
-        </select></label>
-        <label class="label-wrap"><span>入力方法</span><select id="auditSplit"><option value="tuning">読み取った候補を確認・修正</option><option value="holdout">空欄から入力して精度を測る</option></select></label>
-        <label class="label-wrap"><span>読み取り一覧に出なかったカードの数</span><input id="auditMissed" type="number" inputmode="numeric" min="0" max="100" step="1" value="0"></label>
-        <div class="row-actions">
-          <label><input id="auditShowRead" type="checkbox">自動で読み取った値を表示</label>
-          <button id="auditRetry" type="button" class="quiet">選んだ画面として読み直す</button>
+        <div class="audit-settings-main">
+          <div class="audit-image-select">
+            <label class="label-wrap" for="auditCapture">確認する画像</label>
+            <div class="audit-navigation">
+              <button id="auditPrev" type="button" class="quiet" aria-label="前の画像">‹</button>
+              <select id="auditCapture"></select>
+              <button id="auditNext" type="button" class="quiet" aria-label="次の画像">›</button>
+            </div>
+          </div>
+          <label class="label-wrap"><span>画像に写っている画面</span><select id="auditScreen">
+            <option value="">選んでください</option><option value="normal">通常スキル一覧</option>
+            <option value="append">アペンドスキル一覧</option><option value="exchange">アペンド切り替え画面</option>
+            <option value="items">マイルームの素材所持数一覧</option>
+          </select></label>
         </div>
+        <details class="audit-options">
+          <summary>この画像の検証設定</summary>
+          <div class="audit-settings-main">
+            <label class="label-wrap"><span>入力方法</span><select id="auditSplit"><option value="tuning">読み取った候補を確認・修正</option><option value="holdout">空欄から入力して精度を測る</option></select></label>
+            <label class="label-wrap"><span>一覧に出なかったカード数</span><input id="auditMissed" type="number" inputmode="numeric" min="0" max="100" step="1" value="0"></label>
+          </div>
+          <div class="row-actions">
+            <label><input id="auditShowRead" type="checkbox">元の読み取り結果を表示</label>
+            <button id="auditRetry" type="button" class="quiet">この画面として読み直す</button>
+          </div>
+        </details>
         <details class="audit-original"><summary>画像全体を見る</summary><img id="auditPreview" alt="取り込んだスクリーンショット"></details>
       </div>
-      <p id="auditDetection" class="status" role="status"></p>
-      <p id="auditMaterialStatus" class="status" role="status" hidden></p>
-      <p id="auditEntryHelp" class="status"></p>
+      <div class="audit-review-heading">
+        <h2>カードを確認</h2>
+        <p id="auditDetection" class="status" role="status"></p>
+        <p id="auditCandidateStatus" class="status" role="status"></p>
+        <p id="auditMaterialStatus" class="status" role="status" hidden></p>
+        <p id="auditEntryHelp" class="status"></p>
+      </div>
       <div id="auditCards" class="audit-cards"></div>
       <div id="auditConfirmRow" class="row-actions audit-confirm" hidden>
         <button id="auditConfirm" type="button">この画像の入力を確定</button>
@@ -62,6 +82,12 @@
       <p>入力の続きを確認するときは、保存した入力内容と元の画像を開きます。</p>
     </section>
   </main>
+  <dialog id="auditZoom" class="audit-zoom">
+    <div class="audit-zoom-content">
+      <img id="auditZoomImage" alt="">
+      <button id="auditZoomClose" type="button">閉じる</button>
+    </div>
+  </dialog>
   <script type="module" src="./verification.js"></script>
 </body>
 </html>

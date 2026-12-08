@@ -36,6 +36,7 @@ export type Reading = {
   outline?: Outline;
   outlineScreen?: SkillScreen;
   readLevels?: (SkillLevel | null)[];
+  levelPreview?: string;
 });
 export type Capture = {
   file: File;
@@ -204,6 +205,17 @@ function genericSkillTemplates() {
   if (skillFontExamples)
     return skillFontExamples;
   const examples: OutlinePack['examples'] = [];
+  // Locked slots use a short white dash. Its spacing is the same as a one-digit level.
+  for (const width of [5, 6, 7]) {
+    for (const thickness of [1, 2]) {
+      const left = Math.floor((11 - width) / 2);
+      const pixels = Array.from({length: 11 * 13}, (_, index) => {
+        const x = index % 11, y = Math.floor(index / 11);
+        return Number(x >= left && x < left + width && y >= 6 && y < 6 + thickness);
+      });
+      examples.push({level: 0, pixels});
+    }
+  }
   for (const family of ['Arial', 'sans-serif'])
     for (const level of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as SkillLevel[]) {
       const w = level === 10 ? 20 : 11;
@@ -280,7 +292,8 @@ function detectFrame(pixels: Uint8ClampedArray, requested?: Screen) {
   if (layoutScore(best) > 0 && layoutScore(best) - layoutScore(next) >= .9) return best;
 }
 
-export async function inspectScreenshot(file: File, sha: string, pack: Learning, requested?: Screen): Promise<Capture> {
+export async function inspectScreenshot(file: File, sha: string, pack: Learning, requested?: Screen,
+  showLevelPreview = false): Promise<Capture> {
   if (file.size > 40 * 1024 * 1024)
     throw new Error('画像の容量が40 MiBを超えています。');
   const bitmap = await createImageBitmap(file);
@@ -356,6 +369,10 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
         const cardContext = crop(ctx.canvas, card, w, h).getContext('2d')!;
         reading = {...entry, screen, portrait, values: Array(slotCount[skillMode(screen)]).fill(null),
           outline: outlinedPixels(cardContext.getImageData(0, 0, w, h).data, w, h)};
+        if (showLevelPreview) {
+          const levels = screen === 'normal' ? regions.skills : {...regions.skills, x: card.x + 5, w: card.w - 10};
+          reading.levelPreview = crop(ctx.canvas, levels).toDataURL('image/png');
+        }
       }
       suggestReading(reading, pack);
       capture.rows.push(reading);

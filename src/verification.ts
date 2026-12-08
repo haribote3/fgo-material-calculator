@@ -2,8 +2,8 @@ import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
 import { emptyServantReferences, validateServantReferences } from './servant-references.js';
 import { materialNameCandidates, startMaterialNameOcr } from './material-name-ocr.js';
-import { AtlasData } from './workflow-data.js';
-import { emptyLearning, inspectScreenshot, type Capture } from './workflow-images.js';
+import { AtlasData, readWorkflow } from './workflow-data.js';
+import { emptyLearning, inspectScreenshot, loadLearning, savedServantReferences, type Capture, type Learning } from './workflow-images.js';
 import type { SkillLevel } from './skill-core.js';
 import {
   alignCards, compareSkillScreens, isVerificationScreen, parseAnswerSheet, regionKey, verificationSlots,
@@ -52,13 +52,13 @@ const blankStarts = new Set<string>();
 const drafts = new WeakMap<Answer, Map<string, CardDraft>>();
 const names = new Map<string, string>();
 const materialNames = new Map<string, string>();
+const visibleNames = new Map<Capture['rows'][number], () => void>();
 let references = emptyServantReferences();
 let busy = false;
-let refreshPending = false;
 
 function setBusy(running: boolean) {
   busy = running;
-  for (const id of ['auditScreenshots','auditTruthPick','auditRefPick','auditRetry'])
+  for (const id of ['auditScreenshots','auditTruthPick','auditRefPick','auditRetry','auditScreen','auditSplit','auditConfirm'])
     el<HTMLInputElement | HTMLButtonElement>(id).disabled = running;
 }
 function pick(id: string, input: string) {
@@ -165,6 +165,32 @@ function quantityInputValue(text: string): number | null | undefined {
 }
 
 const levelText = (value: SkillLevel | null) => value === 0 ? '－' : String(value ?? '');
+const candidateId = (row: Capture['rows'][number]) =>
+  (row.code || (row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0])) ?? null;
+
+function updateCandidateStatus() {
+  const host = el('auditCandidateStatus');
+  const trial = trials.get(selected.value);
+  const answer = answers.get(selected.value);
+  host.textContent = '';
+  delete host.dataset.noCandidates;
+  if (!trial || !answer || answer.split !== 'tuning' || answer.screen !== trial.capture.screen || !trial.capture.rows.length)
+    return;
+  let nameCount = 0, numberCount = 0, totalNumbers = 0;
+  for (const row of trial.capture.rows) {
+    const id = candidateId(row);
+    if (id && (row.screen !== 'items' || materialNames.has(id))) nameCount++;
+    const numbers = row.screen === 'items' ? [row.count ?? row.countCandidate] : row.readLevels ?? row.values;
+    numberCount += numbers.filter(value => value != null).length;
+    totalNumbers += numbers.length;
+  }
+  const numberLabel = answer.screen === 'items' ? '所持数' : 'スキルレベル';
+  host.textContent = `読み取れた候補　名前 ${nameCount}/${trial.capture.rows.length}件 · ${numberLabel} ${numberCount}/${totalNumbers}枠`;
+  if (!nameCount && !numberCount) {
+    host.dataset.noCandidates = '';
+    host.textContent = 'この画像では、名前も数字も読み取れませんでした。';
+  }
+}
 
 function numericInput() {
   const input = node('input');
@@ -181,34 +207,39 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   const card = node('article', '', 'panel audit-card');
   const item = row.screen === 'items';
   const knownNames = item ? materialNames : names;
-  const suggestedId = (row.code || (item ? row.materialCandidateIds?.[0] : row.candidateIds?.[0])) ?? null;
   const prefill = answer?.split === 'tuning' && !recorded;
   const draft = existingDraft ?? {bounds};
   const preview = node('img');
   preview.src = row.preview;
   preview.alt = `${row.row + 1}行 ${row.column + 1}列のカード`;
+  const crop = node('button', '', 'audit-crop');
+  crop.type = 'button';
+  crop.setAttribute('aria-label', `${preview.alt}を拡大`);
+  crop.append(preview);
+  crop.onclick = () => {
+    const zoom = el<HTMLImageElement>('auditZoomImage');
+    zoom.src = preview.src;
+    zoom.alt = preview.alt;
+    el<HTMLDialogElement>('auditZoom').showModal();
+  };
+  const editor = node('div', '', 'audit-editor');
   const identity = node('div', '', 'audit-field');
-  identity.append(node('p', `${row.row + 1}行 ${row.column + 1}列`));
 
   const name = node('input');
   name.type = 'text';
   name.setAttribute('list', item ? 'auditMaterials' : 'auditNames');
   name.placeholder = item ? '素材名を入力' : '名前・図鑑番号';
-  const initialId = recorded ? ('item' in recorded ? recorded.item : recorded.servant)
-    : prefill && (!item || (suggestedId && knownNames.has(suggestedId))) ? suggestedId : null;
-  let currentId = draft.id === undefined ? initialId : draft.id;
-  if (currentId) {
-    const known = knownNames.get(currentId) ?? '';
-    name.value = item ? known : `${currentId} ${known}`.trimEnd();
-    if (prefill && draft.id === undefined) name.dataset.suggested = '';
-  }
+  let currentId = draft.id ?? null;
+  let nameEdited = draft.id !== undefined;
 
   const rejected = node('input');
   rejected.type = 'checkbox';
   rejected.checked = draft.falseDetection ?? recorded?.falseDetection ?? false;
-  const rejectLabel = node('label');
+  const rejectLabel = node('label', '', 'audit-reject');
   rejectLabel.append(rejected, 'カードではない');
-  identity.append(label(item ? '画像に写っている素材名' : '画像に写っているサーヴァント', name), rejectLabel);
+  const nameLabel = label(item ? '素材名' : 'サーヴァント', name);
+  name.setAttribute('aria-label', item ? '画像に写っている素材名' : '画像に写っているサーヴァント');
+  identity.append(nameLabel);
 
   const values = node('div', '', 'audit-levels');
   const quantity = numericInput();
@@ -230,7 +261,8 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     field.value = levelText(initial);
     field.placeholder = '空欄';
     if (initial !== null && prefill && edited === undefined) field.dataset.suggested = '';
-    values.append(label(`スキル${i + 1}`, field));
+    field.setAttribute('aria-label', `スキル${i + 1}`);
+    values.append(label(`${i + 1}枠`, field));
     return field;
   });
   if (levelCount) values.dataset.slots = String(levelCount);
@@ -290,7 +322,10 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     delete name.dataset.suggested;
     save({id: currentId});
   };
-  name.oninput = () => name.setCustomValidity('');
+  name.oninput = () => {
+    nameEdited = true;
+    name.setCustomValidity('');
+  };
   rejected.onchange = () => {
     update();
     save({falseDetection: rejected.checked});
@@ -335,21 +370,46 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   }
 
   update();
-  card.append(preview, identity, values);
-  if (toggleRead.checked) {
+  const readout = node('p', '', 'audit-readout');
+  function refreshName() {
+    const suggestedId = candidateId(row);
+    if (!nameEdited && document.activeElement !== name) {
+      currentId = recorded ? ('item' in recorded ? recorded.item : recorded.servant)
+        : prefill && (!item || (suggestedId && knownNames.has(suggestedId))) ? suggestedId : null;
+    }
+    if (document.activeElement !== name && (!nameEdited || !name.value) && name.validity.valid) {
+      const known = currentId ? knownNames.get(currentId) ?? '' : '';
+      name.value = item || !currentId ? known : `${currentId} ${known}`.trimEnd();
+      name.toggleAttribute('data-suggested', Boolean(currentId && prefill && !nameEdited));
+    }
+    if (!toggleRead.checked) return;
     if (row.screen === 'items') {
       const count = row.count ?? row.countCandidate;
-      card.append(node('p', `読み取り結果　素材名：${suggestedId ? materialNames.get(suggestedId) ?? '名前を取得できませんでした' : '読めませんでした'}　所持数：${count == null ? '読めませんでした' : numberFormat.format(count)}`, 'audit-readout'));
+      readout.textContent = `読み取り結果　素材名：${suggestedId ? materialNames.get(suggestedId) ?? '名前を取得できませんでした' : '読めませんでした'}　所持数：${count == null ? '読めませんでした' : numberFormat.format(count)}`;
     } else {
       const levels = observedLevels.map(level => level === null ? '読めませんでした' : levelText(level));
-      card.append(node('p', `読み取り結果　${suggestedId ? `No.${suggestedId} ${names.get(suggestedId) ?? ''}`.trim() : 'サーヴァント名を読めませんでした'}　${levels.join(' / ')}`, 'audit-readout'));
+      readout.textContent = `読み取り結果　${suggestedId ? `No.${suggestedId} ${names.get(suggestedId) ?? ''}`.trim() : 'サーヴァント名を読めませんでした'}　${levels.join(' / ')}`;
     }
   }
+  editor.append(identity);
+  const numberPreview = row.screen === 'items' ? row.numberPreview : row.levelPreview;
+  if (numberPreview) {
+    const source = node('img', '', 'audit-number-source');
+    source.src = numberPreview;
+    source.alt = item ? 'スクショの所持数' : 'スクショのスキルレベル';
+    editor.append(source);
+  }
+  editor.append(values, rejectLabel);
+  card.append(node('p', `${row.row + 1}行 ${row.column + 1}列`, 'audit-card-position'), crop, editor);
+  if (toggleRead.checked) card.append(readout);
+  visibleNames.set(row, refreshName);
+  name.onblur = refreshName;
+  refreshName();
   return {card, readValues};
 }
 
 function render() {
-  refreshPending = false;
+  visibleNames.clear();
   const current = trials.get(selected.value);
   el('auditReview').hidden = !current;
   const confirmRow = el('auditConfirmRow');
@@ -363,15 +423,20 @@ function render() {
     actual.value = answer?.screen ?? '';
     split.value = answer?.split ?? (blankStarts.has(capture.sha) ? 'holdout' : 'tuning');
     missed.value = String(answer?.missed ?? 0);
-    split.disabled = missed.disabled = !answer;
+    split.disabled = !answer || busy;
+    missed.disabled = !answer;
+    actual.disabled = busy;
+    el<HTMLButtonElement>('auditPrev').disabled = selected.selectedIndex <= 0;
+    el<HTMLButtonElement>('auditNext').disabled = selected.selectedIndex >= selected.length - 1;
+    cardsHost.dataset.screen = capture.screen ?? '';
     el<HTMLButtonElement>('auditRetry').disabled = !answer || busy;
     const rows = capture.rows.flatMap(row => row.bounds ? [{row, bounds: row.bounds}] : []);
     const text = [
       isVerificationScreen(capture.screen) ? `${screenNames[capture.screen]}でカードを${rows.length}件読み取りました` : '写っている画面を判定できませんでした',
       current.forced ? '選んだ画面として読み直しました' : '',
       current.sameImageReferences ? '同じスクショ由来の顔参照を除外済み' : '',
-      !answer ? '画像に写っている画面を選ぶと入力できます' :
-        capture.screen !== answer.screen ? '選んだ画面として読み直すと入力できます' : '',
+      !answer ? '画像に写っている画面を選んでください' :
+        !rows.length ? 'カードが検出できません。画像全体を開き、画面の種類を確認してください' : '',
     ].filter(Boolean);
     el('auditDetection').textContent = text.join(' ／ ');
     el('auditMaterialStatus').hidden = capture.screen !== 'items' || !el('auditMaterialStatus').textContent;
@@ -379,8 +444,7 @@ function render() {
     if (toggleRead.disabled) toggleRead.checked = false;
     const entryHelp = el('auditEntryHelp');
     entryHelp.textContent = '';
-    const skillHelp = capture.screen === 'items' ? ''
-      : '未開放は0、読めない枠は空欄。Enterで次の数字へ進めます。スラッシュ区切りでまとめて貼り付けられます。';
+    const skillHelp = capture.screen === 'items' ? '' : '未開放は0。Enterで次の枠へ。';
     if (answer && capture.screen === answer.screen) {
       const pairs = alignCards(rows, answer.cards);
       const imageDrafts = drafts.get(answer);
@@ -408,7 +472,7 @@ function render() {
       cardsHost.replaceChildren(...editors.map(editor => editor.card));
       if (rows.length) {
         const inputHelp = answer.split === 'holdout' ? '画像を見て、空欄に正解を入力します。'
-          : unreviewed.length ? '青い欄には読み取った候補が入っています。画像と見比べ、必要な箇所を直してから確定してください。'
+          : unreviewed.length ? '青い欄は読み取り候補です。画像を押すと拡大できます。'
           : 'この画像の入力は確定済みです。';
         entryHelp.textContent = [inputHelp, skillHelp].filter(Boolean).join(' ');
       }
@@ -433,21 +497,16 @@ function render() {
   } else {
     cardsHost.replaceChildren();
   }
+  updateCandidateStatus();
   updateSummary();
 }
 
 function refreshNames() {
-  if (cardsHost.contains(document.activeElement)) {
-    refreshPending = true;
-    updateSummary();
-  } else render();
+  for (const refresh of visibleNames.values()) refresh();
+  updateCandidateStatus();
+  updateSummary();
 }
 
-cardsHost.addEventListener('focusout', () => {
-  if (refreshPending) setTimeout(() => {
-    if (refreshPending && !cardsHost.contains(document.activeElement)) render();
-  });
-});
 cardsHost.addEventListener('keydown', event => {
   const field = event.target;
   if (event.key !== 'Enter' || event.isComposing || !(field instanceof HTMLInputElement) ||
@@ -499,14 +558,21 @@ async function readMaterialNames() {
     for (const {id, name} of items) materialNames.set(id, name);
     const distinctNames = new Set(items.map(({name}) => name));
     el('auditMaterials').replaceChildren(...[...distinctNames].map(name => new Option(name)));
+    refreshNames();
     if (pending.length) {
       const matchName = materialNameCandidates(items);
       inform('画像から素材名を読み取っています…');
       worker = await startMaterialNameOcr();
-      for (const row of pending) {
+      while (pending.length) {
+        const firstVisible = pending.findIndex(row => row.sha === selected.value);
+        const [row] = pending.splice(Math.max(0, firstVisible), 1);
         const {data} = await worker.recognize(row.namePreview!);
         row.materialCandidateIds = matchName(data.text, data.confidence);
         scannedMaterialNames.add(row);
+        if (visibleNames.has(row)) {
+          visibleNames.get(row)?.();
+          updateCandidateStatus();
+        }
       }
     }
     inform('');
@@ -521,13 +587,26 @@ async function readMaterialNames() {
   }
 }
 
-async function inspect(file: File, sha: string, forced: VerificationScreen | null, gallery = references): Promise<Trial> {
-  const pack = emptyLearning();
-  pack.servants = gallery.centered.filter(ref => ref.sourceSha256 !== sha);
-  pack.legacyServants = gallery.legacy.filter(ref => ref.sourceSha256 !== sha);
-  const sameImageReferences = pack.servants.length !== gallery.centered.length ||
-    pack.legacyServants.length !== gallery.legacy.length;
-  const capture = await inspectScreenshot(file, sha, pack, forced ?? undefined);
+async function readBrowserLearning() {
+  try {
+    return loadLearning((await readWorkflow()).learning);
+  } catch {
+    return emptyLearning();
+  }
+}
+
+async function inspect(file: File, sha: string, forced: VerificationScreen | null, local: Learning,
+  gallery = references): Promise<Trial> {
+  const faces = gallery.centered.length || gallery.legacy.length ? gallery : savedServantReferences(local);
+  const pack: Learning = {
+    ...local,
+    servants: faces.centered.filter(ref => ref.sourceSha256 !== sha),
+    legacyServants: faces.legacy.filter(ref => ref.sourceSha256 !== sha),
+    items: local.items.filter(ref => ref.sourceSha256 !== sha),
+  };
+  const sameImageReferences = pack.servants.length !== faces.centered.length ||
+    pack.legacyServants.length !== faces.legacy.length;
+  const capture = await inspectScreenshot(file, sha, pack, forced ?? undefined, true);
   return {capture, forced, sameImageReferences};
 }
 
@@ -538,6 +617,7 @@ async function importScreens(files: File[]) {
   const messages: string[] = [];
   let added = 0;
   try {
+    const local = await readBrowserLearning();
     for (const [i, file] of files.entries()) {
       status(`読み取り中 ${i + 1} / ${files.length}`);
       try {
@@ -545,7 +625,8 @@ async function importScreens(files: File[]) {
         if (file.size > 40 * 1024 * 1024) throw new Error('40 MiBを超えています。');
         const sha = await imageDigest(file);
         if (trials.has(sha)) continue;
-        const trial = await inspect(file, sha, null);
+        const mode = answers.get(sha)?.split ?? (blank ? 'holdout' : 'tuning');
+        const trial = await inspect(file, sha, null, mode === 'tuning' ? local : emptyLearning());
         trials.set(sha, trial);
         if (blank) blankStarts.add(sha);
         if (!blank && !answers.has(sha) && answers.size < 100 && isVerificationScreen(trial.capture.screen)) {
@@ -602,19 +683,33 @@ jsonInput('auditTruthIn', async value => {
   });
   if (answers.size + additions.filter(image => !answers.has(image.sha)).length > 100)
     throw new Error('正解データは100枚まで読み込めます。');
+  const updated = new Map<string, Trial>();
+  const local = await readBrowserLearning();
+  for (const image of additions) {
+    const trial = trials.get(image.sha);
+    const previousMode = answers.get(image.sha)?.split ?? (blankStarts.has(image.sha) ? 'holdout' : 'tuning');
+    if (trial && image.split !== previousMode) {
+      const pack = image.split === 'tuning' ? local : emptyLearning();
+      updated.set(image.sha, await inspect(trial.capture.file, image.sha, trial.forced, pack));
+    }
+  }
   for (const image of additions) {
     answers.set(image.sha, image);
     pendingScreens.delete(image.sha);
   }
+  for (const [sha, trial] of updated) trials.set(sha, trial);
   status(`正解データを${additions.length}枚分読み込みました。${sheet.images.length > additions.length ? ' 入力済みのスクショの正解は保持しました。' : ''}`);
+  void readMaterialNames();
 });
 jsonInput('auditRefs', async value => {
   const gallery = validateServantReferences(value);
   const updated = new Map<string, Trial>();
+  const local = await readBrowserLearning();
   let index = 0;
   for (const [sha, trial] of trials) {
     status(`顔の参照を使用して再解析中 ${++index} / ${trials.size}`);
-    updated.set(sha, await inspect(trial.capture.file, sha, trial.forced, gallery));
+    const independent = answers.get(sha)?.split === 'holdout' || (!answers.has(sha) && blankStarts.has(sha));
+    updated.set(sha, await inspect(trial.capture.file, sha, trial.forced, independent ? emptyLearning() : local, gallery));
   }
   references = gallery;
   for (const [sha, trial] of updated) trials.set(sha, trial);
@@ -629,6 +724,15 @@ files.onchange = () => {
   void importScreens(images);
 };
 selected.onchange = render;
+el<HTMLButtonElement>('auditPrev').onclick = () => {
+  selected.selectedIndex--;
+  render();
+};
+el<HTMLButtonElement>('auditNext').onclick = () => {
+  selected.selectedIndex++;
+  render();
+};
+el<HTMLButtonElement>('auditZoomClose').onclick = () => el<HTMLDialogElement>('auditZoom').close();
 toggleRead.onchange = render;
 actual.onchange = () => {
   const screen = actual.value;
@@ -651,21 +755,23 @@ actual.onchange = () => {
     answers.set(selected.value, {sha: selected.value, screen, split: previous?.split ?? (blankStarts.has(selected.value) ? 'holdout' : 'tuning'), missed: 0, cards: []});
   pendingScreens.delete(selected.value);
   render();
-};
-split.onchange = () => {
+  const trial = trials.get(selected.value);
   const answer = answers.get(selected.value);
-  if (!answer) return;
+  if (trial && answer && screen !== trial.capture.screen) void reread(trial, answer, screen);
+};
+split.onchange = async () => {
+  const answer = answers.get(selected.value);
+  const trial = trials.get(selected.value);
+  if (!answer || !trial) return;
   const mode = split.value as ReferenceSplit;
-  if (answer.split === 'tuning' && mode === 'holdout' && (answer.cards.length || drafts.get(answer)?.size)) {
+  const discard = mode === 'holdout' && (answer.cards.length || drafts.get(answer)?.size);
+  if (discard) {
     if (!confirm('空欄から精度を測るため、この画像の入力済み内容を消去します。切り替えますか？')) {
       split.value = answer.split;
       return;
     }
-    answer.cards = [];
-    drafts.delete(answer);
   }
-  answer.split = mode;
-  render();
+  await reread(trial, answer, trial.forced, mode, Boolean(discard));
 };
 missed.onchange = () => {
   const answer = answers.get(selected.value);
@@ -678,13 +784,20 @@ missed.onchange = () => {
   }
   updateSummary();
 };
-el<HTMLButtonElement>('auditRetry').onclick = async () => {
-  const trial = trials.get(selected.value), answer = answers.get(selected.value);
-  if (!trial || !answer || busy) return;
+async function reread(trial: Trial, answer: Answer, forced: VerificationScreen | null,
+  mode = answer.split, discard = false) {
+  if (busy) return;
   setBusy(true);
+  status('画像を読み直しています…');
   try {
-    trials.set(answer.sha, await inspect(trial.capture.file, answer.sha, answer.screen));
-    status('選んだ画面として読み直しました。');
+    const local = mode === 'tuning' ? await readBrowserLearning() : emptyLearning();
+    trials.set(answer.sha, await inspect(trial.capture.file, answer.sha, forced, local));
+    if (discard) {
+      answer.cards = [];
+      drafts.delete(answer);
+    }
+    answer.split = mode;
+    status('画像を読み直しました。');
     if (answer.screen === 'items') void readMaterialNames();
     else void suggestNames();
   } catch (error) {
@@ -693,6 +806,10 @@ el<HTMLButtonElement>('auditRetry').onclick = async () => {
     setBusy(false);
     render();
   }
+}
+el<HTMLButtonElement>('auditRetry').onclick = () => {
+  const trial = trials.get(selected.value), answer = answers.get(selected.value);
+  if (trial && answer) void reread(trial, answer, answer.screen);
 };
 el<HTMLButtonElement>('auditTruthOut').onclick = () => downloadJson(answerSheet(), 'fgo-reading-answers.json');
 el<HTMLButtonElement>('auditReportOut').onclick = () => downloadJson(report(), 'fgo-reading-results.json');

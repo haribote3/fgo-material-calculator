@@ -779,6 +779,7 @@ try:
         verification.on('pageerror',lambda e:errors.append(str(e)))
         verification.set_viewport_size({'width':375,'height':812})
         verification.goto(origin+'/dist/verification.html')
+        verification.get_by_text('照合・検証の設定',exact=True).click()
         verification.locator('#auditStartBlank').check()
         verification.locator('#auditScreenshots').set_input_files([synthetic,plain])
         expect(verification.locator('#auditStatus')).to_contain_text('2枚を追加')
@@ -818,9 +819,12 @@ try:
         verification.locator('#auditScreenshots').set_input_files(sample)
         expect(verification.locator('#auditCapture option')).to_have_count(2)
         verification.locator('#auditScreen').select_option('append')
-        verification.locator('#auditRetry').click()
-        expect(verification.locator('#auditDetection')).to_contain_text('選んだ画面として読み直しました')
+        expect(verification.locator('#auditDetection')).to_contain_text('アペンドスキルでカード')
         expect(verification.locator('.audit-card').first.get_by_label('スキル5')).to_be_enabled()
+        verification.locator('.audit-crop').first.click()
+        expect(verification.locator('#auditZoom')).to_be_visible()
+        verification.get_by_role('button',name='閉じる').click()
+        expect(verification.locator('#auditZoom')).not_to_be_visible()
 
         # A correct zero balance is distinct from an empty quantity, and material OCR stays local.
         verification.locator('#auditScreenshots').set_input_files({'name':'verification-items.png','mimeType':'image/png','buffer':base64.b64decode(widescreen)})
@@ -830,7 +834,9 @@ try:
         item_card=verification.locator('.audit-card').first
         expect(item_card.get_by_label('画像に写っている素材名')).to_have_value('架空の素材',timeout=25000)
         expect(item_card.get_by_label('画像に写っている所持数')).to_have_value('98')
+        expect(verification.locator('#auditCandidateStatus')).to_contain_text('名前 2/2件',timeout=25000)
         item_card.get_by_label('画像に写っている所持数').fill('0')
+        verification.get_by_text('この画像の検証設定',exact=True).click()
         verification.locator('#auditShowRead').check()
         expect(verification.locator('.audit-readout').first).to_contain_text('素材名：架空の素材',timeout=25000)
         expect(verification.locator('.audit-readout').first).to_contain_text('所持数：98')
@@ -848,6 +854,50 @@ try:
             verification.locator('#auditSummaryOut').click()
         material_summary=json.loads(item_summary.value.path().read_bytes())['splits']['tuning']
         assert material_summary['material']['correct']>=1 and material_summary['quantities']['wrong']==1,material_summary
+
+        # The default review uses saved faces and reads dashes before any local number training.
+        locked_grid=verification.evaluate("""async () => {
+            const {imageDigest,addLocalReference}=await import('./local-references.js');
+            const {inspectScreenshot,loadLearning}=await import('./workflow-images.js');
+            const {readWorkflow,saveWorkflow}=await import('./workflow-data.js');
+            const canvas=document.createElement('canvas');
+            canvas.width=1536; canvas.height=707;
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle='#132c63'; ctx.fillRect(0,0,1536,707);
+            for(let col=0;col<8;col++){
+                const x=Math.floor(232+137.2*col);
+                ctx.fillStyle='#a9a4de'; ctx.fillRect(x,190,122,130);
+                ctx.fillStyle='#172039'; ctx.fillRect(x+4,198,114,114);
+                ctx.fillStyle='#d9a45d'; ctx.fillRect(x+23,226,32,18);
+                ctx.fillStyle='#459afa'; ctx.fillRect(x+62,235,27,16);
+                if(col===7) continue;
+                ctx.fillStyle='#fff'; ctx.strokeStyle='#fff'; ctx.lineWidth=1.6;
+                for(let slot=0;slot<5;slot++){
+                    const center=x+110-(4-slot)*18.5;
+                    ctx.fillRect(Math.round(center)-3,277,7,2);
+                    if(slot<4){ctx.beginPath();ctx.moveTo(center+8,280);ctx.lineTo(center+12,274);ctx.stroke();}
+                }
+            }
+            const original=new File([await new Promise(resolve=>canvas.toBlob(resolve))],'reference.png');
+            const sha=await imageDigest(original);
+            const {plan,learning}=await readWorkflow();
+            const pack=loadLearning(learning);
+            const {rows}=await inspectScreenshot(original,sha,pack,'append');
+            pack.servants=addLocalReference(pack.servants,'139',rows[0].portrait.centered,sha,0,0);
+            await saveWorkflow(plan,pack);
+            ctx.fillStyle='#df6700'; ctx.fillRect(0,0,6,6);
+            return canvas.toDataURL().split(',')[1];
+        }""")
+        verification.locator('#auditScreenshots').set_input_files({
+            'name':'locked-append.png','mimeType':'image/png','buffer':base64.b64decode(locked_grid)
+        })
+        expect(verification.locator('#auditScreen')).to_have_value('append')
+        locked_card=verification.locator('.audit-card').first
+        expect(locked_card.get_by_label('画像に写っているサーヴァント')).to_have_value('139 テスト139')
+        expect(locked_card.get_by_label('スキル1')).to_have_value('－')
+        expect(locked_card.get_by_alt_text('スクショのスキルレベル')).to_be_visible()
+        expect(verification.locator('.audit-card').last.get_by_label('スキル1')).to_have_value('')
+        assert verification.evaluate('document.documentElement.scrollWidth===innerWidth')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors
