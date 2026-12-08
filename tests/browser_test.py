@@ -962,18 +962,21 @@ try:
                     ctx.beginPath();ctx.moveTo(slash-2,278);ctx.lineTo(slash+2,268);ctx.stroke();
                 }
             }
+            ctx.drawImage(canvas,0,182,1120,142,0,321,1120,142);
+            ctx.drawImage(canvas,205,182,128,142,205,460,128,142);
             return canvas.toDataURL().split(',')[1];
         }""")
         verification.locator('#auditScreenshots').set_input_files({
             'name':'normal-numerals.png','mimeType':'image/png','buffer':base64.b64decode(ten_grid)
         })
         expect(verification.locator('#auditScreen')).to_have_value('normal')
-        expect(verification.locator('.audit-card')).to_have_count(7)
+        expect(verification.locator('.audit-card')).to_have_count(15)
         for slot,value in enumerate(['1','9','－'],1):
             expect(verification.locator('.audit-card').first.get_by_label(f'スキル{slot}')).to_have_value('10')
             expect(verification.locator('.audit-card').nth(1).get_by_label(f'スキル{slot}')).to_have_value(value)
             expect(verification.locator('.audit-card').nth(2).get_by_label(f'スキル{slot}')).to_have_value('10')
-            expect(verification.locator('.audit-card').last.get_by_label(f'スキル{slot}')).to_have_value('')
+            expect(verification.locator('.audit-card').nth(6).get_by_label(f'スキル{slot}')).to_have_value('')
+            expect(verification.locator('.audit-card').last.get_by_label(f'スキル{slot}')).to_have_value('10')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors

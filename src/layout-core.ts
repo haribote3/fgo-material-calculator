@@ -12,10 +12,72 @@ export type Cell={row:number;column:number;complete:boolean;card:Rect;regions:Re
 export type Layout={screen:Screen;rows:{start:number;end:number;complete:boolean;detectedColumns:number}[];cells:Cell[];warnings:string[]};
 const median=(a:number[])=>{a.sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2;};
 const box=(x:number,y:number,w:number,h:number):Rect=>({x,y,w,h});
-function horizontalEdge(rgba: Uint8ClampedArray, y: number, x: number) {
-  const a = (y * W + x) * 4, b = a + 4;
+function pixelContrast(rgba: Uint8ClampedArray, a: number, b: number) {
   return (Math.abs(rgba[a] - rgba[b]) + Math.abs(rgba[a + 1] - rgba[b + 1]) + Math.abs(rgba[a + 2] - rgba[b + 2])) / 3;
 }
+function horizontalEdge(rgba: Uint8ClampedArray, y: number, x: number) {
+  const a = (y * W + x) * 4;
+  return pixelContrast(rgba, a, a + 4);
+}
+
+function cellRegions(screen: Screen, card: Rect): Record<string, Rect> {
+  const {x, y, w, h} = card;
+  if (screen === 'items') {
+    return {
+      icon: box(x + 7, y + 7, 106, 106),
+      name: box(x + 126, y + 5, 285, 37),
+      count: box(x + 130, y + 48, 281, 65),
+      countDigits: box(x + 139, y + 78, w - 191, 30),
+    };
+  }
+  const base = CONFIG[screen];
+  const scaled = (left: number, top: number, width: number, height: number) =>
+    box(x + Math.round(left * w / base.w), y + Math.round(top * h / base.h),
+      Math.round(width * w / base.w), Math.round(height * h / base.h));
+  const regions = {
+    portrait: scaled(7, 21, base.w - 14, screen === 'normal' ? 87 : 92),
+    classIcon: scaled(1, 1, 36, 34),
+    topText: scaled(36, 3, base.w - 40, 23),
+    status: scaled(12, 48, base.w - 24, 29),
+    skills: screen === 'normal' ? scaled(29, 76, base.w - 34, 24)
+      : scaled(14, 78, base.w - 19, screen === 'append' ? 21 : 24),
+  };
+  return screen === 'append' ? {...regions, coinCandidate: box(x + 6, y + 99, w - 12, 22)} : regions;
+}
+
+function hasHorizontalBorder(rgba: Uint8ClampedArray, card: Rect, borderY: number) {
+  const sampleWidth = card.w - 32;
+  for (let y = Math.max(0, borderY - 8); y <= Math.min(H - 2, borderY + 8); y++) {
+    let strong = 0;
+    for (let x = card.x + 16; x < card.x + card.w - 16; x++) {
+      const index = (y * W + x) * 4;
+      if (pixelContrast(rgba, index, index + W * 4) > 22) strong++;
+    }
+    if (strong / sampleWidth >= .65) return true;
+  }
+  return false;
+}
+
+function sparseNormalTail(rgba: Uint8ClampedArray, columns: number[], scores: number[][][],
+  config: {w: number; h: number; pitch: number}, rows: Layout['rows']): Cell[] {
+  const previous = rows.at(-1);
+  if (!previous?.complete || previous.detectedColumns < Math.ceil(columns.length / 2)) return [];
+  const y = Math.round(previous.start + config.pitch);
+  const bottom = y + config.h;
+  if (bottom > H) return [];
+
+  // The last row packs cards from the left, even if only one card remains.
+  const found: Cell[] = [];
+  for (const [column, x] of columns.entries()) {
+    const card = box(x, y, config.w, config.h);
+    const sides = scores[column].slice(y + 12, bottom - 12);
+    const support = sides.filter(([left, right]) => left > 18 && right > 18).length / sides.length;
+    if (support < .68 || !hasHorizontalBorder(rgba, card, y) || !hasHorizontalBorder(rgba, card, bottom)) break;
+    found.push({row: rows.length, column, complete: true, card, regions: cellRegions('normal', card)});
+  }
+  return found;
+}
+
 export function detectLayout(rgba:Uint8ClampedArray,screen:Screen,large=false):Layout{
   if(rgba.length!==W*H*4||!Object.hasOwn(CONFIG,screen))throw new Error('Unsupported screen or normalized image');
   const base=CONFIG[screen],c=large && screen==='normal'?NORMAL_LARGE:base;
@@ -46,29 +108,18 @@ export function detectLayout(rgba:Uint8ClampedArray,screen:Screen,large=false):L
       let support=0;for(let yy=r.start;yy<r.end;yy++){const scores=columnScores[column][yy];if((scores[0]+scores[1])/2>12)support++;}
       if(support/length<.55){warnings.push(`Weak column evidence: row ${rowIndex+1}, column ${column+1}`);continue;}
       detectedColumns++;
-      const regions:Record<string,Rect>={};
-      if(actualComplete){
-        const scaled=(left:number,top:number,width:number,height:number)=>
-          box(x+Math.round(left*c.w/base.w),y+Math.round(top*c.h/base.h),
-            Math.round(width*c.w/base.w),Math.round(height*c.h/base.h));
-        if(screen==='items'){
-          regions.icon=box(x+7,y+7,106,106);
-          regions.name=box(x+126,y+5,285,37);
-          regions.count=box(x+130,y+48,281,65);
-          regions.countDigits=box(x+139,y+78,c.w-191,30); // number only; exclude name, label and 個 suffix
-        }else{
-          regions.portrait=scaled(7,21,base.w-14,screen==='normal'?87:92);
-          regions.classIcon=scaled(1,1,36,34);
-          regions.topText=scaled(36,3,base.w-40,23);
-          regions.status=scaled(12,48,base.w-24,29);
-          regions.skills=screen==='normal'?scaled(29,76,base.w-34,24):scaled(14,78,base.w-19,screen==='append'?21:24);
-          // Coin text exists in some append-strengthen displays only. This is a candidate ROI, not a count.
-          if(screen==='append')regions.coinCandidate=box(x+6,y+99,c.w-12,22);
-        }
-      }
-      cells.push({row:rowIndex,column,complete:actualComplete,card:box(x,top,c.w,bottom-top),regions});
+      const card=box(x,top,c.w,bottom-top);
+      cells.push({row:rowIndex,column,complete:actualComplete,card,regions:actualComplete?cellRegions(screen,card):{}});
     }
     if(detectedColumns)rows.push({start:top,end:bottom,complete:actualComplete,detectedColumns});
+  }
+  if (screen === 'normal') {
+    const tail = sparseNormalTail(rgba, xs, columnScores, c, rows);
+    if (tail.length) {
+      const {y, h} = tail[0].card;
+      rows.push({start: y, end: y + h, complete: true, detectedColumns: tail.length});
+      cells.push(...tail);
+    }
   }
   if(!rows.length)warnings.push('No supported rows detected; verify the selected screen and image layout.');
   if(rows.length>1)for(let i=1;i<rows.length;i++)if(rows[i].complete&&rows[i-1].complete&&Math.abs(rows[i].start-rows[i-1].start-c.pitch)>8)warnings.push('Unexpected row spacing; review all proposed regions.');

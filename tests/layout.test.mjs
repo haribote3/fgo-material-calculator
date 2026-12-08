@@ -54,6 +54,23 @@ test('missing column does not invent a card if row has majority evidence',()=>{
   const r=detectLayout(artificial('normal',[185],[[0,3]]),'normal');
   assert.equal(r.cells.length,6);assert.ok(r.cells.every(x=>x.column!==3));
 });
+test('normal layout recovers a fully visible last row containing one card', () => {
+  const missing = Array.from({length: 6}, (_, col) => [2, col + 1]);
+  const data = artificial('normal', [270, 409, 548], missing);
+  const layout = detectScreenLayout(data);
+  assert.equal(layout?.screen, 'normal');
+  assert.deepEqual(layout.rows.map(row => row.detectedColumns), [7, 7, 1]);
+  assert.equal(layout.cells.length, 15);
+  const tail = layout.cells.at(-1);
+  assert.deepEqual([tail.row, tail.column, tail.complete], [2, 0, true]);
+  assert.ok(tail.regions.portrait && tail.regions.skills);
+});
+test('normal layout leaves a sparse row out when the card does not fit at the bottom', () => {
+  const missing = Array.from({length: 6}, (_, col) => [2, col + 1]);
+  const data = artificial('normal', [309, 448, 587], missing);
+  const layout = detectLayout(data, 'normal');
+  assert.equal(layout.cells.filter(cell => cell.complete).length, 14);
+});
 test('blank image, wrong dimensions, scaling and aspect gate',()=>{
   assert.equal(detectLayout(artificial('normal',[]),'normal').cells.length,0);
   assert.throws(()=>detectLayout(new Uint8ClampedArray(1),'normal'));
