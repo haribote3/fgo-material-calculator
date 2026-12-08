@@ -21,6 +21,14 @@ test('verification matches nearby card crops and distinguishes unrecognized, unl
   assert.equal(result.missed, 1);
   assert.equal(result.unmatchedTruth, 1);
 });
+test('verification scores first candidates separately from automatically assigned names', () => {
+  const labelled = {sha, screen:'normal', split:'tuning', missed:0, cards:[verified]};
+  const observed = {sha, screen:'normal', forced:false, cards:[{...predicted, servant:null}]};
+  const result = check([labelled], [observed]).splits.tuning;
+  assert.deepEqual(result.servant, {correct:0, wrong:1, blank:0, unlabeled:0});
+  assert.deepEqual(result.servantAssigned, {correct:0, wrong:0, blank:1, unlabeled:0});
+  assert.equal(result.top3Correct, 1);
+});
 test('verification reports a missed screenshot, wrong screen, and reviewed false detection separately', () => {
   const labelled = {sha, screen:'normal', split:'tuning', missed:0, cards:[{...verified, falseDetection:true}]};
   const others = ['1'.repeat(64), '2'.repeat(64)];
@@ -32,6 +40,27 @@ test('verification reports a missed screenshot, wrong screen, and reviewed false
   assert.equal(result.wrongScreen, 1);
   assert.equal(result.forced, 1);
   assert.equal(result.servant.correct + result.servant.wrong + result.servant.blank, 0);
+});
+test('verification excludes answers for missing and misclassified images from per-card scores', () => {
+  const [missing, wrong, unknown] = ['1', '2', '3'].map(digit => digit.repeat(64));
+  const labelled = {sha, screen:'normal', split:'tuning', missed:0, cards:[verified]};
+  const material = {screen:'items', split:'tuning', missed:2, cards:[{bounds, item:'701', count:0, falseDetection:false}]};
+  const outcome = check([labelled, ...[missing, wrong, unknown].map(sha => ({...material, sha}))], [
+    {sha, screen:'normal', forced:false, cards:[{...predicted, servant:'268', candidates:['268']}]},
+    {sha:wrong, screen:'append', forced:true, cards:[]},
+    {sha:unknown, screen:null, forced:false, cards:[]},
+  ]);
+  const result = outcome.splits.tuning;
+  assert.equal(result.images, 4);
+  assert.equal(result.comparedImages, 1);
+  assert.equal(result.missingImages, 1);
+  assert.equal(result.wrongScreen, 1);
+  assert.equal(result.unknownScreen, 1);
+  assert.equal(result.missed, 0);
+  assert.equal(result.servantAssigned.correct, 1);
+  assert.deepEqual(result.material, {correct:0, wrong:0, blank:0, unlabeled:0});
+  assert.deepEqual(result.quantities, {correct:0, wrong:0, blank:0, unlabeled:0});
+  assert.equal(outcome.unlabeledImages, 0);
 });
 test('verification rejects duplicate screenshots and invalid skill values', () => {
   const labelled = {sha, screen:'normal', split:'holdout', missed:0, cards:[verified]};

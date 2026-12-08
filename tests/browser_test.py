@@ -816,6 +816,10 @@ try:
             verification.locator('#auditSummaryOut').click()
         summary_export=json.loads(exported_summary.value.path().read_bytes())
         assert summary_export['splits']['holdout']['servant']['blank']==1
+        assert summary_export['splits']['holdout']['servantAssigned']['blank']==1
+        expect(verification.locator('#auditSummary')).to_contain_text('比較できた画像 1／1枚')
+        expect(verification.locator('#auditSummary')).to_contain_text('サーヴァント名（第1候補）')
+        expect(verification.locator('#auditSummary')).to_contain_text('サーヴァント名（自動判定）')
         verification.reload()
         verification.locator('#auditTruthIn').set_input_files({'name':'truth.json','mimeType':'application/json','buffer':original_truth})
         expect(verification.locator('#auditStatus')).to_contain_text('1枚分')

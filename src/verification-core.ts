@@ -140,9 +140,9 @@ export function alignCards<A extends {bounds: Rect}, B extends {bounds: Rect}>(l
 
 const score = () => ({correct: 0, wrong: 0, blank: 0, unlabeled: 0});
 const counts = () => ({
-  images: 0, missingImages: 0, unknownScreen: 0, wrongScreen: 0, forced: 0,
+  images: 0, comparedImages: 0, missingImages: 0, unknownScreen: 0, wrongScreen: 0, forced: 0,
   missed: 0, unmatchedTruth: 0, unmatchedPredictions: 0, falseDetections: 0,
-  servant: score(), top3Correct: 0, levels: score(),
+  servant: score(), servantAssigned: score(), top3Correct: 0, levels: score(),
   material: score(), materialTop3Correct: 0, quantities: score(),
 });
 
@@ -159,13 +159,23 @@ export function compareSkillScreens(report: RecognitionReport, truth: AnswerShee
     const stats = result[expected.split];
     const actual = observations.get(expected.sha);
     stats.images++;
+    if (!actual) {
+      stats.missingImages++;
+      continue;
+    }
+    observations.delete(expected.sha);
+    if (actual.forced) stats.forced++;
+    if (!actual.screen) {
+      stats.unknownScreen++;
+      continue;
+    }
+    if (actual.screen !== expected.screen) {
+      stats.wrongScreen++;
+      continue;
+    }
+    stats.comparedImages++;
     stats.missed += expected.missed;
-    if (!actual) stats.missingImages++;
-    else if (actual.forced) stats.forced++;
-    else if (!actual.screen) stats.unknownScreen++;
-    else if (actual.screen !== expected.screen) stats.wrongScreen++;
-    const predicted = actual?.screen === expected.screen ? actual.cards : [];
-    const pairs = alignCards(expected.cards, predicted);
+    const pairs = alignCards(expected.cards, actual.cards);
     for (const card of expected.cards) {
       const match = pairs.get(card);
       if (card.falseDetection) {
@@ -184,13 +194,13 @@ export function compareSkillScreens(report: RecognitionReport, truth: AnswerShee
         const servantMatch = match && 'servant' in match ? match : undefined;
         const best = servantMatch?.candidates[0] ?? servantMatch?.servant ?? null;
         compare(stats.servant, card.servant, best);
+        compare(stats.servantAssigned, card.servant, servantMatch?.servant ?? null);
         if (card.servant !== null && (servantMatch?.candidates.includes(card.servant) || card.servant === best))
           stats.top3Correct++;
         for (const [i, level] of card.levels.entries()) compare(stats.levels, level, servantMatch?.levels[i] ?? null);
       }
     }
-    stats.unmatchedPredictions += (actual?.cards.length ?? 0) - pairs.size;
-    observations.delete(expected.sha);
+    stats.unmatchedPredictions += actual.cards.length - pairs.size;
   }
   return { schemaVersion: 1, kind: 'fgo-skill-verification', splits: result, unlabeledImages: observations.size };
 }

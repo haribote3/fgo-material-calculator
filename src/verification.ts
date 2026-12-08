@@ -117,17 +117,17 @@ function updateSummary() {
   const sections = Object.entries(outcome.splits).filter(([, counts]) => counts.images > 0).map(([key, counts]) => {
     const section = node('div', '', 'audit-summary-table');
     const heading = key === 'holdout' ? '認識精度を測る画像' : '読み取りを調整する画像';
-    section.append(node('h3', heading));
+    section.append(node('h3', heading), node('p', `比較できた画像 ${counts.comparedImages}／${counts.images}枚`));
     const table = node('table');
     const header = node('tr');
-    for (const cell of ['項目', '合っていた', '違っていた', '読めなかった', '未入力'])
+    for (const cell of ['項目', '合っていた', '違っていた', '結果なし', '未入力'])
       header.append(node('th', cell));
     const head = node('thead');
     head.append(header);
     const body = node('tbody');
     const results = [
-      ['サーヴァント名', counts.servant], ['スキルレベル', counts.levels],
-      ['素材名', counts.material], ['所持数', counts.quantities],
+      ['サーヴァント名（第1候補）', counts.servant], ['サーヴァント名（自動判定）', counts.servantAssigned],
+      ['スキルレベル', counts.levels], ['素材名（第1候補）', counts.material], ['所持数', counts.quantities],
     ] as const;
     for (const [name, s] of results.filter(([, score]) => Object.values(score).some(Boolean))) {
       const row = node('tr');
@@ -135,14 +135,15 @@ function updateSummary() {
       body.append(row);
     }
     table.append(head, body);
-    section.append(table, node('p', [
+    if (body.rows.length) section.append(table);
+    section.append(node('p', [
       counts.top3Correct ? `サーヴァント名が上位3候補にあった件数 ${counts.top3Correct}` : '',
       counts.materialTop3Correct ? `素材名が上位3候補にあった件数 ${counts.materialTop3Correct}` : '',
-      `読み取り一覧に出なかったカード ${counts.missed}件`,
+      counts.comparedImages ? `読み取り一覧に出なかったカード ${counts.missed}件` : '',
       counts.falseDetections ? `カード以外の検出 ${counts.falseDetections}件` : '',
       counts.unmatchedTruth ? `正解カードとの対応なし ${counts.unmatchedTruth}件` : '',
       counts.unmatchedPredictions ? `正解データのない検出 ${counts.unmatchedPredictions}件` : '',
-      counts.missingImages ? `認識結果のないスクショ ${counts.missingImages}枚` : '',
+      counts.missingImages ? `元画像が未読み込み ${counts.missingImages}枚` : '',
       counts.unknownScreen ? `画面種別の判定なし ${counts.unknownScreen}枚` : '',
       counts.wrongScreen ? `画面の誤判定 ${counts.wrongScreen}枚` : '',
       counts.forced ? `画面を指定して再解析 ${counts.forced}枚` : '',
