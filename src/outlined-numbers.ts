@@ -60,23 +60,55 @@ function slash(outline: Outline, x: number, y: number) {
   return hits / 7;
 }
 
-// Center strokes distinguish numerals. The outer edge often still contains portrait detail.
-function centerWeights(width: number) {
-  return Array.from({ length: width * 13 }, (_, index) => {
-    const x = index % width, y = Math.floor(index / width);
-    return x >= 2 && x < width - 2 && y >= 2 && y <= 10 ? 1 : .35;
-  });
+function packPixels(pixels: number[]) {
+  const words = new Uint32Array(Math.ceil(pixels.length / 32));
+  for (let i = 0; i < pixels.length; i++) words[i >>> 5] |= pixels[i] << (i & 31);
+  return words;
 }
 
-const goldWeights = centerWeights(11);
-const normalTenWeights = centerWeights(20);
+// Center strokes distinguish numerals. The outer edge often still contains portrait detail.
+function centerMask(width: number) {
+  return packPixels(Array.from({ length: width * 13 }, (_, index) => {
+    const x = index % width, y = Math.floor(index / width);
+    return Number(x >= 2 && x < width - 2 && y >= 2 && y <= 10);
+  }));
+}
 
-function distance(a: number[], b: number[], weights?: readonly number[]) {
+const goldCenter = centerMask(11);
+const tenCenter = centerMask(20);
+const dashCenter = packPixels(Array.from({ length: 11 * 13 }, (_, index) => {
+  const x = index % 11, y = Math.floor(index / 11);
+  return Number(x >= 2 && x <= 8 && y >= 4 && y <= 8);
+}));
+
+function countBits(word: number) {
+  word -= (word >>> 1) & 0x55555555;
+  word = (word & 0x33333333) + ((word >>> 2) & 0x33333333);
+  word = (word + (word >>> 4)) & 0x0f0f0f0f;
+  return Math.imul(word, 0x01010101) >>> 24;
+}
+
+function outlineDistance(a: Uint32Array, b: Uint32Array, center?: Uint32Array) {
+  let union = 0, difference = 0, centerUnion = 0, centerDifference = 0;
+  for (let i = 0; i < a.length; i++) {
+    const joined = a[i] | b[i], distinct = a[i] ^ b[i];
+    union += countBits(joined);
+    difference += countBits(distinct);
+    if (center) {
+      centerUnion += countBits(joined & center[i]);
+      centerDifference += countBits(distinct & center[i]);
+    }
+  }
+  if (!union) return 1;
+  return center ? (centerDifference + .35 * (difference - centerDifference)) / (centerUnion + .35 * (union - centerUnion))
+    : difference / union;
+}
+
+function distance(a: number[], b: number[]) {
   let union = 0, difference = 0;
   for (let i = 0; i < a.length; i++) {
-    const weight = weights?.[i] ?? 1;
-    union += Number(!!(a[i] || b[i])) * weight;
-    difference += Number(a[i] !== b[i]) * weight;
+    union += Number(!!(a[i] || b[i]));
+    difference += Number(a[i] !== b[i]);
   }
   return union ? difference / union : 1;
 }
@@ -130,7 +162,7 @@ function visibleDash(outline: Outline, x: number, y: number, shortDash = false) 
   return false;
 }
 
-function visibleNormalTen(outline: Outline, x: number, y: number) {
+function visibleTen(outline: Outline, x: number, y: number) {
   return [-1, 0, 1].some(shift => {
     const {pixels, width} = strip(outline, x + shift, y, 10);
     const ink = (row: number, start: number, end: number) =>
@@ -153,19 +185,27 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
   type Result = { cost: number; levels: SkillLevel[]; distances: number[]; positions: number[]; y: number };
   let best: Result | null = null;
   if (known.length < 2) return Array<SkillLevel | null>(profile.slots).fill(null);
-  const byLevel = new Map(known.map((level) => [level, examples.filter((row) => row.level === level)]));
+  const byLevel = new Map(known.map((level) => [level, examples.filter((row) => row.level === level).map(row => packPixels(row.pixels))]));
   const pieces = new Map<string, number>();
+  const masks = new Map<string, Uint32Array>();
   function rankedDistance(level: SkillLevel, x: number, y: number) {
     const key = `${level}/${x}/${y}`;
     const cached = pieces.get(key);
     if (cached !== undefined) return cached;
     let best = 1;
-    const weights = level > 0 && level < 10 ? goldWeights
-      : mode === 'normal' && level === 10 ? normalTenWeights : undefined;
+    const center = level > 0 && level < 10 ? goldCenter
+      : level === 10 && layout !== 'exchange' ? tenCenter
+      : level === 0 && layout === 'append' ? dashCenter : undefined;
+    const shape = level === 0 ? 'dash' : level === 10 ? 'ten' : 'digit';
     for (let shift = -1; shift <= 1; shift++) {
-      const pixels = strip(outline, x + shift, y, level).pixels;
+      const maskKey = `${shape}/${x + shift}/${y}`;
+      let pixels = masks.get(maskKey);
+      if (!pixels) {
+        pixels = packPixels(strip(outline, x + shift, y, level).pixels);
+        masks.set(maskKey, pixels);
+      }
       for (const example of byLevel.get(level)!) {
-        best = Math.min(best, distance(pixels, example.pixels, weights) + .055 * Math.abs(shift));
+        best = Math.min(best, outlineDistance(pixels, example, center) + .055 * Math.abs(shift));
       }
     }
     pieces.set(key, best);
@@ -215,13 +255,14 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     const requireCloseMatch = numeric && !goldCoverageComplete && (mode === 'normal' || level > 1);
     if (match <= (requireCloseMatch ? .31 : .47)) return level;
     // A clear stem and the enclosed zero can survive light portrait art around a white Lv.10.
-    if (layout === 'normal' && level === 10 && match <= .62 &&
-        visibleNormalTen(outline, best!.positions[slot], best!.y)) return 10;
+    if (layout !== 'exchange' && level === 10 && match <= .62 &&
+        visibleTen(outline, best!.positions[slot], best!.y)) return 10;
     if (level === 0) {
       const x = best!.positions[slot], y = best!.y;
       if (match <= .72 && visibleDash(dashOutline, x, y)) return 0;
       if (layout === 'normal' && match <= .8 && byLevel.has(10) && rankedDistance(10, x, y) - match >= .08 &&
           visibleDash(dashOutline, x, y)) return 0;
+      if (layout === 'append' && match <= .82 && visibleDash(outline, x, y, true)) return 0;
       if (layout === 'exchange' && match <= .82 && visibleDash(outline, x, y, true)) return 0;
     }
     return null;

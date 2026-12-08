@@ -119,11 +119,53 @@ export async function faceIconReference(file: File, id: string): Promise<Referen
     icon.close();
   }
 }
+function outlinedNameInk(image: ImageData) {
+  const {width, height, data} = image;
+  const stride = width + 1;
+  const dark = new Uint32Array(stride * (height + 1));
+  let darkCount = 0;
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      row += Number(.2126 * data[i] + .7152 * data[i + 1] + .0722 * data[i + 2] < 150);
+      dark[(y + 1) * stride + x + 1] = dark[y * stride + x + 1] + row;
+    }
+    darkCount += row;
+  }
+  // The fill is nearly white. Restrict it to pixels next to a dark edge to remove the pale blue panel.
+  const light = new Uint8Array(width * height);
+  let lightCount = 0;
+  for (let y = 4; y < height - 4; y++) for (let x = 4; x < width - 4; x++) {
+    const i = (y * width + x) * 4;
+    const low = Math.min(data[i], data[i + 1], data[i + 2]);
+    const high = Math.max(data[i], data[i + 1], data[i + 2]);
+    if (low < 160 || high - low > 8) continue;
+    const lower = (y + 5) * stride, upper = (y - 4) * stride;
+    if (dark[lower + x + 5] + dark[upper + x - 4] === dark[lower + x - 4] + dark[upper + x + 5]) continue;
+    light[y * width + x] = 1;
+    lightCount++;
+  }
+  if (lightCount < Math.max(24, darkCount * .05) || lightCount > darkCount * .78) return;
+  // Close one-pixel gaps left by antialiasing at the edges of the light strokes.
+  const dilated = light.slice();
+  for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+    const i = y * width + x;
+    dilated[i] ||= light[i - 1] || light[i + 1] || light[i - width] || light[i + width];
+  }
+  for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+    const i = y * width + x;
+    light[i] = dilated[i] && dilated[i - 1] && dilated[i + 1] && dilated[i - width] && dilated[i + width];
+  }
+  return light;
+}
+
 function itemNamePreview(source: ImageBitmap, rect: Rect) {
   const image = crop(source, rect, 570, 64);
   const ctx = image.getContext('2d')!;
   const pixels = ctx.getImageData(0, 0, image.width, image.height);
   const {width, height, data} = pixels;
+  const outlinedInk = outlinedNameInk(pixels);
   let top = height, bottom = 0;
   const columns = new Uint8Array(width);
   for (let y = 0; y < height; y++) {
@@ -132,7 +174,7 @@ function itemNamePreview(source: ImageBitmap, rect: Rect) {
     for (let x = 0; x < width; x++) {
       const offset = (y * width + x) * 4;
       const luma = .2126 * data[offset] + .7152 * data[offset + 1] + .0722 * data[offset + 2];
-      if (luma < 120 && data[offset + 3] >= 128) {
+      if (outlinedInk ? outlinedInk[y * width + x] : luma < 120 && data[offset + 3] >= 128) {
         row[x] = 1;
         dark++;
       }
@@ -245,17 +287,18 @@ function genericSkillTemplates() {
   skillFontExamples = examples;
   return examples;
 }
-function normalSkillGlyph(level: 1 | 9 | 10, thickness: number): OutlinePack['examples'][number] {
+function angularSkillGlyph(level: 1 | 8 | 9 | 10, thickness: number, append = false): OutlinePack['examples'][number] {
   const width = level === 10 ? 20 : 11;
   const ctx = canvas(width, 13);
   ctx.strokeStyle = '#fff';
   ctx.lineWidth = thickness;
   // The outlined "1" has an angled top and a straight stem with no foot.
-  if (level !== 9) {
+  if (level === 1 || level === 10) {
+    const offset = append ? -1 : 0;
     ctx.beginPath();
-    ctx.moveTo(3, 4);
-    ctx.lineTo(6.5, 2);
-    ctx.lineTo(6.5, 11);
+    ctx.moveTo(3 + offset, 4);
+    ctx.lineTo(6.5 + offset, 2);
+    ctx.lineTo(6.5 + offset, 11);
     ctx.stroke();
   }
   if (level === 10) {
@@ -272,16 +315,47 @@ function normalSkillGlyph(level: 1 | 9 | 10, thickness: number): OutlinePack['ex
     ctx.bezierCurveTo(8.1, 8.8, 7.1, 11.5, 3.8, 10.2);
     ctx.stroke();
   }
+  if (level === 8) {
+    for (const [y, rx, ry] of [[3.8, 2.5, 2.3], [8.5, 2.9, 2.6]]) {
+      ctx.beginPath();
+      ctx.ellipse(5.2, y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
   const pixels = ctx.getImageData(0, 0, width, 13).data;
   return {level, pixels: Array.from({length: width * 13}, (_, i) => pixels[i * 4 + 3] >= 160 ? 1 : 0)};
 }
 
 let normalSkillFontExamples: OutlinePack['examples'] | undefined;
+let appendSkillFontExamples: OutlinePack['examples'] | undefined;
+function appendStrokeVariants(): OutlinePack['examples'] {
+  // Aggregate 1 and 9 strokes at several weights and baselines for the narrower five-slot row.
+  const strokes = {
+    1: ['...........', '.....43....', '....443....', '..34443....', '...1443....', '....143....',
+      '....143....', '....143....', '....143....', '....143....', '....143....', '...........', '...........'],
+    9: ['...........', '...34431...', '..4444441..', '..44..143..', '.143...44..', '.143...44..',
+      '..4422444..', '..1444444..', '.......44..', '..32..342..', '..344444...', '...2443....', '...........'],
+  };
+  return ([1, 9] as const).flatMap(level => [1, 2, 3, 4].flatMap(weight => [-1, 0, 1].map(shift => ({
+    level,
+    pixels: Array.from({length: 11 * 13}, (_, i) => {
+      const row = strokes[level][Math.floor(i / 11) - shift];
+      return Number(Number(row?.[i % 11]) >= weight);
+    }),
+  }))));
+}
+
 function fallbackSkillTemplates(screen: SkillScreen) {
   const common = genericSkillTemplates();
-  if (screen !== 'normal') return common;
-  normalSkillFontExamples ??= [...common, normalSkillGlyph(1, 1.8), normalSkillGlyph(1, 2.6),
-    normalSkillGlyph(9, 2.1), normalSkillGlyph(10, 2.5)];
+  if (screen === 'exchange') return common;
+  if (screen === 'append') {
+    appendSkillFontExamples ??= [...common, angularSkillGlyph(1, 2.1, true), angularSkillGlyph(1, 2.7, true),
+      angularSkillGlyph(8, 1.8, true), angularSkillGlyph(9, 2.1, true), angularSkillGlyph(10, 2.3, true),
+      ...appendStrokeVariants()];
+    return appendSkillFontExamples;
+  }
+  normalSkillFontExamples ??= [...common, angularSkillGlyph(1, 1.8), angularSkillGlyph(1, 2.6),
+    angularSkillGlyph(9, 2.1), angularSkillGlyph(10, 2.5)];
   return normalSkillFontExamples;
 }
 export function suggestServantIdentity(row: Reading, pack: Learning) {
@@ -333,7 +407,7 @@ export function suggestReading(row: Reading, pack: Learning) {
       return values.map((value, i) => value ?? fallback[i] ?? null);
     };
     const primary = read(row.screen);
-    const alternate = row.screen === 'append' ? read('exchange') : [];
+    const alternate = row.screen === 'append' && primary.some(value => value === null) ? read('exchange') : [];
     const preferExchange = alternate.filter(value => value !== null).length > primary.filter(value => value !== null).length;
     row.outlineScreen = preferExchange ? 'exchange' : row.screen;
     row.readLevels = row.values.map((value, i) =>
@@ -386,7 +460,7 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
       let reading: Reading;
       if (screen === 'items') {
         reading = {...entry, screen, values: [], icon: localImageFeature(crop(ctx.canvas, regions.icon))};
-        const name = original({...regions.name, y: regions.name.y - 2, h: regions.name.h - 5});
+        const name = original({...regions.name, y: regions.name.y + 1, h: regions.name.h - 7});
         reading.namePreview = itemNamePreview(bitmap, name);
         const digits = regions.countDigits;
         const extended = { ...digits, y: digits.y - 8, h: digits.h + 14 };
@@ -453,12 +527,15 @@ export function learnRow(row: Reading, pack: Learning) {
   }
   if (row.icon && isId(row.code))
     pack.items = add(pack.items, row.icon);
-  if (row.glyphs?.length && row.count !== null) {
-    const display = row.glyphs.some(glyph => glyph.height < 12) ? row.count.toLocaleString('en-US') : String(row.count);
-    try {
-      const recent = { ...pack.counts, templates: pack.counts.templates.slice(-2000) };
-      pack.counts = mergeTemplates(recent, trainCount(row.glyphs, display, row.sha));
+  if (row.count !== null) {
+    const display = row.count.toLocaleString('en-US');
+    for (const glyphs of [row.glyphs, ...(row.numberOptions ?? [])]) {
+      if (glyphs?.length !== display.length) continue;
+      try {
+        const additions = trainCount(glyphs, display, row.sha);
+        pack.counts = mergeTemplates(pack.counts, additions, true);
+        break;
+      } catch { /* Try a different crop when the glyph count or comma positions do not match. */ }
     }
-    catch { /* A digit cut that does not match the entered value cannot train a template. */ }
   }
 }

@@ -27,7 +27,12 @@ export function materialNameCandidates(entries: NamedEntry[]) {
     if (Array.from(query).length < 2 || confidence < 45) return [];
     const exact = searchable.filter(entry => entry.name === query);
     if (exact.length) return exact.slice(0, 3).map(entry => entry.id);
-    if (confidence < 65 || Array.from(query).length < 4) return [];
+    const withStockType = text.normalize('NFKC').replace(/\s+/gu, '').match(/^(.+)\((?:有償|無償)\)$/u);
+    if (withStockType && normalize(withStockType[1]) === '聖晶石') {
+      const crystals = searchable.filter(entry => entry.name === '聖晶石');
+      if (crystals.length === 1) return [crystals[0].id];
+    }
+    if (confidence < 55 || Array.from(query).length < 4) return [];
     const nearby = searchable.filter(entry => oneEdit(query, entry.name));
     return nearby.length === 1 ? [nearby[0].id] : [];
   };

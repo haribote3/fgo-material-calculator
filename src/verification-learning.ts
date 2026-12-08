@@ -10,7 +10,7 @@ export function learnVerifiedCapture(capture: Capture, answer: AnswerSheet['imag
   for (const [{row}, card] of pairs) {
     if (card.falseDetection) continue;
     if (row.screen === 'items' && 'item' in card) {
-      if ((!card.item || !row.icon) && (card.count === null || !row.glyphs?.length)) continue;
+      if ((!card.item || !row.icon) && (card.count === null || !(row.glyphs?.length || row.numberOptions?.length))) continue;
       learnRow({...row, code: card.item ?? '', count: card.count}, pack);
       accepted++;
     } else if (row.screen !== 'items' && 'levels' in card) {

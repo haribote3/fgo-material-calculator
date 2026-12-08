@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DIGIT_W,DIGIT_H,parseCount,extractCountGlyphs,trainCount,mergeTemplates,emptyTemplates,validateTemplates,templateCoverage,recognizeCount,validateStockPatch} from '../dist/count-core.js';
+import {emptyLearning,learnRow} from '../dist/workflow-images.js';
 const patterns={
   0:['01110','11011','10001','10001','10001','11011','01110'],
   1:['010','110','010','010','010','010','111'],
@@ -42,6 +43,13 @@ test('reject empty crops, missing templates, incompatible labels and invalid pac
   assert.throws(()=>trainCount(g,'123',hash));
   assert.throws(()=>recognizeCount(g,emptyTemplates()));
   const p=pack();assert.throws(()=>validateTemplates({...p,algorithm:'other'}));assert.throws(()=>validateTemplates({...p,templates:[{...p.templates[0],pixels:[2]}]}));
+});
+test('a verified stock count learns from a crop with the correct digits and comma',()=>{
+  const learning=emptyLearning();
+  const preferred=extractCountGlyphs(synthetic('234'));
+  const alternative=extractCountGlyphs(synthetic('1,234'));
+  learnRow({screen:'items',sha:hash,count:1234,glyphs:preferred,numberOptions:[preferred,alternative]},learning);
+  assert.equal(learning.counts.templates.map(t=>t.char).join(''),'1,234');
 });
 test('same templates merge without duplication and never retain arbitrary metadata',()=>{
   const p=pack(),q=mergeTemplates(p,p.templates);assert.equal(p.templates.length,q.templates.length);

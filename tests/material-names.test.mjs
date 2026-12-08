@@ -9,11 +9,15 @@ test('OCR finds material names by normalized text and abstains on weak or ambigu
     {id: '2', name: '竜の牙'},
     {id: '3', name: '竜の逆鱗'},
     {id: '4', name: '竜の逆麟'},
+    {id: '5', name: '聖晶石'},
   ]);
   assert.deepEqual(match('虚影 の 塵\n', 88), ['1']);
   assert.deepEqual(match('虚影の麈', 79), ['1']);
   assert.deepEqual(match('竜の牙', 20), []);
   assert.deepEqual(match('竜の逆輪', 92), []);
+  assert.deepEqual(match('聖 晶 石（ 無 償 ）\n', 89), ['5']);
+  assert.deepEqual(match('虚影の麈', 60), ['1']);
+  assert.deepEqual(match('虚影の麈', 52), []);
 });
 
 test('Atlas face names resolve an ascension icon to a unique Japanese collection number', () => {
