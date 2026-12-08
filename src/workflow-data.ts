@@ -1,5 +1,5 @@
 import { calculate, emptyPlan, normalizeAtlasServant, validatePlan, type Catalog, type Individual, type Level, type Plan, type Servant } from './material-core.js';
-import { openPlannerDb, PLANNER_ENTRY, PLANNER_STORE } from './planner-storage.js';
+import { openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
 export const API = 'https://api.atlasacademy.io';
 export const skillModes = ['normal', 'append'] as const;
 export type SkillMode = typeof skillModes[number];
@@ -163,14 +163,16 @@ export async function readWorkflow(): Promise<{
     db.close();
   }
 }
-export async function saveWorkflow(plan: Plan, learning: unknown) {
+export async function saveWorkflow(plan: Plan, learning: unknown, clearVerifiedLearning = false) {
   const db = await openPlannerDb();
   try {
     const tx = db.transaction(PLANNER_STORE, 'readwrite');
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
-      tx.objectStore(PLANNER_STORE).put({ plan, learning }, SAVE_KEY);
+      const store = tx.objectStore(PLANNER_STORE);
+      store.put({ plan, learning }, SAVE_KEY);
+      if (clearVerifiedLearning) store.delete(VERIFIED_LEARNING_ENTRY);
     });
   }
   finally {

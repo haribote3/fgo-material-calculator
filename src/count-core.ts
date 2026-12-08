@@ -32,9 +32,10 @@ export function extractCountGlyphs(rgba:Uint8ClampedArray):Glyph[]{
   for(let i=1;i<out.length;i++)if(out[i].x-(out[i-1].x+out[i-1].width)>12)throw new Error('Unexpected inter-glyph gap');
   return out;
 }
+export const MAX_COUNT_TEMPLATES = 2048;
 export function validateTemplates(input:unknown):TemplatePack{
   const p=input as TemplatePack;
-  if(!p||p.schemaVersion!==1||p.algorithm!==COUNT_VERSION||!Array.isArray(p.templates)||p.templates.length>2048)throw new Error('Unsupported template pack');
+  if(!p||p.schemaVersion!==1||p.algorithm!==COUNT_VERSION||!Array.isArray(p.templates)||p.templates.length>MAX_COUNT_TEMPLATES)throw new Error('Unsupported template pack');
   const templates=p.templates.map(t=>{
     if(!t||!validChar(t.char)||!validHash(t.sourceSha256)||!Number.isInteger(t.width)||!Number.isInteger(t.height)||shape(t.width,t.height)!==(t.char===','?'comma':'digit')||!Array.isArray(t.pixels)||t.pixels.length!==240||t.pixels.some(x=>x!==0&&x!==1))throw new Error('Invalid template glyph');
     return {char:t.char,width:t.width,height:t.height,pixels:[...t.pixels],sourceSha256:t.sourceSha256};
@@ -46,12 +47,12 @@ export function trainCount(glyphs:Glyph[],label:string,sourceSha256:string):Temp
   const templates=glyphs.map((g,i)=>({char:label[i],width:g.width,height:g.height,pixels:[...g.pixels],sourceSha256}));
   return validateTemplates({schemaVersion:1,algorithm:COUNT_VERSION,templates}).templates;
 }
-export function mergeTemplates(pack:unknown,templates:Template[]):TemplatePack{
+export function mergeTemplates(pack:unknown,templates:Template[],keepMostRecent=false):TemplatePack{
   const p=validateTemplates(pack),seen=new Set<string>(),out:Template[]=[];
   for(const t of [...p.templates,...templates]){
     const key=JSON.stringify([t.char,t.width,t.height,t.pixels,t.sourceSha256]);if(seen.has(key))continue;seen.add(key);out.push(t);
   }
-  return validateTemplates({schemaVersion:1,algorithm:COUNT_VERSION,templates:out});
+  return validateTemplates({schemaVersion:1,algorithm:COUNT_VERSION,templates:keepMostRecent?out.slice(-MAX_COUNT_TEMPLATES):out});
 }
 export const templateCoverage=(p:TemplatePack)=>[...'0123456789,'].filter(c=>!p.templates.some(t=>t.char===c));
 function distance(a:Glyph,b:Template){let sum=0;for(let i=0;i<240;i++)sum+=(a.pixels[i]-b.pixels[i])**2;return sum/240+.06*Math.abs(a.width/a.height-b.width/b.height)+.05*Math.abs(a.height-b.height)/Math.max(a.height,b.height);}

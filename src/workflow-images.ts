@@ -3,7 +3,7 @@ import { addLocalReference, imageDigest, localImageFeature } from './local-refer
 import { featureDistances, isId, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
 import { atlasPortraitRegion, FACE_VARIANT_PREFIX, emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
 import { addOutlineExamples, emptyOutlinePack, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
-import { emptyTemplates, extractCountGlyphs, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
+import { emptyTemplates, extractCountGlyphs, MAX_COUNT_TEMPLATES, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
 import { numberGlyphAlternatives } from './item-number.js';
 import { slotCount, type SkillMode } from './workflow-data.js';
 import type { SkillLevel } from './skill-core.js';
@@ -58,17 +58,40 @@ export const emptyLearning = (): Learning => ({ servants: [], legacyServants: []
 export function savedServantReferences(pack: Learning) {
   return { ...emptyServantReferences(), centered: pack.servants, legacy: pack.legacyServants };
 }
-export function loadLearning(value: unknown) {
-  if (!value || typeof value !== 'object')
-    return emptyLearning();
+export function parseLearning(value: unknown): Learning {
+  if (!value || typeof value !== 'object') throw new Error('読み取り用データの形式が正しくありません。');
   const pack = value as Learning;
+  const {centered, legacy} = validateServantReferences({...emptyServantReferences(), centered: pack.servants, legacy: pack.legacyServants ?? []});
+  return { servants: centered, legacyServants: legacy, items: validateLibrary(pack.items), normal: validateOutlinePack(pack.normal, 'normal'), append: validateOutlinePack(pack.append, 'append'), counts: validateTemplates(pack.counts) };
+}
+export function loadLearning(value: unknown) {
   try {
-    const {centered, legacy} = validateServantReferences({...emptyServantReferences(), centered: pack.servants, legacy: pack.legacyServants ?? []});
-    return { servants: centered, legacyServants: legacy, items: validateLibrary(pack.items), normal: validateOutlinePack(pack.normal, 'normal'), append: validateOutlinePack(pack.append, 'append'), counts: validateTemplates(pack.counts) };
+    return parseLearning(value);
   }
   catch {
     return emptyLearning();
   }
+}
+
+export function mergeLearning(base: Learning, additions: Learning): Learning {
+  const mergeRefs = (current: Reference[], incoming: Reference[], limit: number) => {
+    const refs = new Map<string, Reference>();
+    for (const ref of [...current, ...incoming]) {
+      refs.delete(ref.variant);
+      refs.set(ref.variant, ref);
+    }
+    const ordered = [...refs.values()];
+    return ordered.slice(Math.max(0, ordered.length - limit));
+  };
+  const servants = mergeRefs(base.servants, additions.servants, MAX_REFS);
+  return {
+    servants,
+    legacyServants: mergeRefs(base.legacyServants, additions.legacyServants, MAX_REFS - servants.length),
+    items: mergeRefs(base.items, additions.items, MAX_REFS),
+    normal: addOutlineExamples(base.normal, additions.normal.examples),
+    append: addOutlineExamples(base.append, additions.append.examples),
+    counts: mergeTemplates(base.counts, additions.counts.templates, true),
+  };
 }
 const skillMode = (screen: SkillScreen): SkillMode => screen === 'normal' ? 'normal' : 'append';
 const canvas = (w: number, h: number) => {
@@ -276,8 +299,13 @@ export function suggestReading(row: Reading, pack: Learning) {
     const options = row.numberOptions ?? [];
     if (!options.length) return;
     const fallback = genericCountTemplates();
-    const missing = templateCoverage(pack.counts);
-    const templates = missing.length ? mergeTemplates(pack.counts, fallback.templates.filter(t => missing.includes(t.char))) : pack.counts;
+    let templates = pack.counts;
+    if (templateCoverage(templates).length) {
+      const room = MAX_COUNT_TEMPLATES - fallback.templates.length;
+      templates = {...templates, templates: templates.templates.slice(-room)};
+      const missing = templateCoverage(templates);
+      templates = mergeTemplates(templates, fallback.templates.filter(t => missing.includes(t.char)));
+    }
     if (templateCoverage(templates).length) return;
     const passes = options.map(glyphs => ({glyphs, result: recognizeCount(glyphs, templates)}));
     const reliable = passes.filter(({result}) => !result.warnings.length && result.candidate !== null);
@@ -409,7 +437,7 @@ export function learnRow(row: Reading, pack: Learning) {
   const variant = `${row.sha}:${row.row}:${row.column}`;
   const add = (refs: Reference[], feature: Feature) => addLocalReference(refs.filter(ref => ref.variant !== variant).slice(-3999), row.code, feature, row.sha, row.row, row.column);
   if (row.screen !== 'items') {
-    if (row.portrait) {
+    if (row.portrait && isId(row.code)) {
       const recent = pack.servants.filter(ref => ref.variant !== variant);
       if (recent.length + pack.legacyServants.length >= MAX_REFS) {
         if (recent.length) recent.shift();
@@ -423,7 +451,7 @@ export function learnRow(row: Reading, pack: Learning) {
     pack[mode] = addOutlineExamples(pack[mode], trainOutlinedRow(row.outline, row.outlineScreen ?? row.screen, row.values as SkillLevel[]));
     return;
   }
-  if (row.icon)
+  if (row.icon && isId(row.code))
     pack.items = add(pack.items, row.icon);
   if (row.glyphs?.length && row.count !== null) {
     const display = row.glyphs.some(glyph => glyph.height < 12) ? row.count.toLocaleString('en-US') : String(row.count);

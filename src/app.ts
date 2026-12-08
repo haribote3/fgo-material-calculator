@@ -2,7 +2,8 @@ import { emptyPlan, type Plan } from './material-core.js';
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
 import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, newServant, readWorkflow, saveWorkflow, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode } from './workflow-data.js';
-import { emptyLearning, faceIconReference, inspectScreenshot, learnRow, loadLearning, savedServantReferences, suggestReading, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
+import { emptyLearning, faceIconReference, inspectScreenshot, learnRow, loadLearning, mergeLearning, savedServantReferences, suggestReading, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
+import { readVerifiedLearning } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import { materialNameCandidates, startMaterialNameOcr } from './material-name-ocr.js';
 import type { Screen } from './layout-core.js';
@@ -57,6 +58,12 @@ const excluded = new Set<string>();
 const removedServants = new Set<string>();
 let appliedRows = new WeakSet<Reading>();
 let learning = emptyLearning(), plan: Plan = emptyPlan(), result: Result | null = null;
+let verifiedLearning = emptyLearning();
+const recognitionLearning = () => mergeLearning(verifiedLearning, learning);
+async function refreshVerifiedLearning() {
+  verifiedLearning = await readVerifiedLearning().catch(() => emptyLearning());
+  return recognitionLearning();
+}
 let selected = '', revision = 0, saving: Promise<void> = Promise.resolve(), calculating = false, intake = false, ready = false;
 let view = 'import', nextPickerReview = false, manualIndex = 0;
 let reviewKind: 'servant' | 'normal' | 'append' | 'items' = 'servant';
@@ -72,16 +79,16 @@ async function loadDirectory(items: boolean) {
     (items ? materials : people).set(entry.id, entry.name);
   return list;
 }
-function save() {
+function save(clearVerifiedLearning = false) {
   const snapshot = structuredClone({ plan, learning });
   setStatus('saveStatus', '保存中…');
-  saving = saving.catch(() => { }).then(() => saveWorkflow(snapshot.plan, snapshot.learning));
+  saving = saving.catch(() => { }).then(() => saveWorkflow(snapshot.plan, snapshot.learning, clearVerifiedLearning));
   const current = saving;
   current.then(() => { if (current === saving)
     setStatus('saveStatus', '自動保存済み'); }, () => { if (current === saving)
     setStatus('saveStatus', '自動保存できませんでした。設定から計画を保存できます。', true); });
 }
-function dirty() { revision++; result = null; save(); }
+function dirty(clearVerifiedLearning = false) { revision++; result = null; save(clearVerifiedLearning); }
 function showView(target: string) {
   view = views.includes(target) ? target : 'import';
   if (location.hash !== `#${view}`)
@@ -148,7 +155,7 @@ async function reconsider(c: Capture, screen: Screen) {
   intake = true;
   renderCaptures();
   try {
-    captures.set(c.sha, await inspectScreenshot(c.file, c.sha, learning, screen));
+    captures.set(c.sha, await inspectScreenshot(c.file, c.sha, await refreshVerifiedLearning(), screen));
   }
   catch (error) {
     c.message = errorText(error);
@@ -172,6 +179,7 @@ async function importFiles(files: File[], fromReview: boolean) {
   const messages: string[] = [];
   let added = 0, duplicates = 0;
   try {
+    const pack = await refreshVerifiedLearning();
     for (const [i, file] of files.entries()) {
       setStatus(status, `画像を読み取り中 ${i + 1} / ${files.length}`);
       try {
@@ -182,7 +190,7 @@ async function importFiles(files: File[], fromReview: boolean) {
           duplicates++;
           continue;
         }
-        const capture = await inspectScreenshot(file, sha, learning);
+        const capture = await inspectScreenshot(file, sha, pack);
         captures.set(sha, capture);
         added++;
       }
@@ -491,8 +499,9 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
         learnRow(active, learning);
         if (!item)
           active.values = active.values.map(value => value ?? 1);
+        const pack = recognitionLearning();
         for (const reading of allRows()) {
-          if (!appliedRows.has(reading)) suggestReading(reading, learning);
+          if (!appliedRows.has(reading)) suggestReading(reading, pack);
         }
         if (onSaved)
           onSaved();
@@ -726,15 +735,16 @@ on('settings', 'click', () => { if (ready)
 on('closeSettings', 'click', () => settings.close());
 on('backupOut', 'click', () => downloadJson(plan, 'fgo-skill-plan.json'));
 on('backupPick', 'click', () => el('backupIn').click());
-on('servantRefsOut', 'click', () => downloadJson(savedServantReferences(learning), 'fgo-servant-references.json'));
+on('servantRefsOut', 'click', () => downloadJson(savedServantReferences(recognitionLearning()), 'fgo-servant-references.json'));
 on('servantRefsPick', 'click', () => el('servantRefsIn').click());
 async function addServantReferences(incoming: ServantReferences) {
   const next = mergeServantReferences(savedServantReferences(learning), incoming);
   const added = next.centered.length + next.legacy.length - learning.servants.length - learning.legacyServants.length;
   learning.servants = next.centered;
   learning.legacyServants = next.legacy;
+  const pack = await refreshVerifiedLearning();
   for (const reading of allRows()) {
-    if (!appliedRows.has(reading)) suggestServantIdentity(reading, learning);
+    if (!appliedRows.has(reading)) suggestServantIdentity(reading, pack);
   }
   save();
   if (view === 'review') showReview();
@@ -812,11 +822,12 @@ on('deleteSaved', 'click', () => {
     return;
   plan = emptyPlan();
   learning = emptyLearning();
+  verifiedLearning = emptyLearning();
   captures.clear();
   excluded.clear();
   removedServants.clear();
   appliedRows = new WeakSet();
-  dirty();
+  dirty(true);
   setStatus('servantRefsStatus', '');
   void saving.then(() => setStatus('settingsStatus', '保存データを削除しました。'), () => setStatus('settingsStatus', '保存データを削除できませんでした。', true));
   renderCaptures();
@@ -828,6 +839,7 @@ window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
     const stored = await readWorkflow();
     plan = stored.plan;
     learning = loadLearning(stored.learning);
+    verifiedLearning = await readVerifiedLearning().catch(() => emptyLearning());
   }
   catch {
     setStatus('intakeStatus', '保存済みデータを読み込めませんでした。', true);

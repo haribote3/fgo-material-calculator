@@ -926,6 +926,10 @@ try:
                 const x=Math.floor(211+130.8*col);
                 ctx.fillStyle='#a9a4de'; ctx.fillRect(x,190,116,125);
                 ctx.fillStyle='#172039'; ctx.fillRect(x+4,195,108,115);
+                if (col===0) {
+                    ctx.fillStyle='#9878c2'; ctx.fillRect(x+24,214,31,19);
+                    ctx.fillStyle='#de8b38'; ctx.fillRect(x+61,231,29,14);
+                }
                 if (col===6) continue;
                 if (col===1) {
                     ctx.strokeStyle='#fff'; ctx.lineWidth=1.8;
@@ -977,6 +981,46 @@ try:
             expect(verification.locator('.audit-card').nth(2).get_by_label(f'スキル{slot}')).to_have_value('10')
             expect(verification.locator('.audit-card').nth(6).get_by_label(f'スキル{slot}')).to_have_value('')
             expect(verification.locator('.audit-card').last.get_by_label(f'スキル{slot}')).to_have_value('10')
+        plan_before=verification.evaluate("""async () =>
+            (await (await import('./workflow-data.js')).readWorkflow()).plan""")
+        named=verification.locator('.audit-card').first.get_by_label('画像に写っているサーヴァント')
+        named.fill('137')
+        named.press('Tab')
+        verification.locator('#auditConfirm').click()
+        verification.locator('#auditApplyAnswers').click()
+        expect(verification.locator('#auditApplyStatus')).to_contain_text('読み取り用データを登録しました',timeout=15000)
+        verified=verification.evaluate("""async () =>
+            (await (await import('./verification-learning.js')).readVerifiedLearning())""")
+        training_sha=json.loads(original_truth)['images'][0]['sha']
+        assert any(ref['id']=='137' for ref in verified['servants'])
+        assert all(ref['sourceSha256']!=training_sha for ref in verified['servants'])
+        assert {example['level'] for example in verified['normal']['examples']} >= {0,1,9,10}
+        assert {ref['id'] for ref in verified['items']} >= {'701','703'}
+        samples={'kind':'fgo-recognition-examples','schemaVersion':1,'learning':verified}
+        verification.locator('#auditExamplesIn').set_input_files({
+            'name':'examples.json','mimeType':'application/json','buffer':json.dumps(samples).encode()
+        })
+        expect(verification.locator('#auditStatus')).to_contain_text('読み取り用データを適用しました')
+        assert verification.evaluate("""async () =>
+            (await (await import('./verification-learning.js')).readVerifiedLearning())""")==verified
+        assert verification.evaluate("""async () =>
+            (await (await import('./workflow-data.js')).readWorkflow()).plan""")==plan_before
+        # A separate page uses the new references for a different file of the same card.
+        isolated=workflow.new_page()
+        isolated.on('pageerror',lambda e:errors.append(str(e)))
+        isolated.goto(origin+'/dist/index.html')
+        expect(isolated.locator('#pick')).to_be_enabled()
+        data=base64.b64decode(ten_grid)
+        metadata=b'test\0different screenshot'
+        block=b'tEXt'+metadata
+        different=data[:-12]+struct.pack('>I',len(metadata))+block+struct.pack('>I',zlib.crc32(block)&0xffffffff)+data[-12:]
+        isolated.locator('#screenshots').set_input_files({
+            'name':'new-screenshot.png','mimeType':'image/png','buffer':different
+        })
+        expect(isolated.locator('#intakeStatus')).to_contain_text('1枚を追加')
+        isolated.locator('#openReview').click()
+        expect(isolated.locator('#reviewTable')).to_contain_text('テスト137',timeout=15000)
+        print('PASS verified answers apply through local browser storage and a separate intake page')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors

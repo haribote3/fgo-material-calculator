@@ -3,7 +3,8 @@ import { isId } from './recognition-core.js';
 import { emptyServantReferences, validateServantReferences } from './servant-references.js';
 import { materialNameCandidates, startMaterialNameOcr } from './material-name-ocr.js';
 import { AtlasData, readWorkflow } from './workflow-data.js';
-import { emptyLearning, inspectScreenshot, loadLearning, savedServantReferences, type Capture, type Learning } from './workflow-images.js';
+import { emptyLearning, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Learning } from './workflow-images.js';
+import { applyVerifiedLearning, learnVerifiedCapture, parseRecognitionExamples, readVerifiedLearning } from './verification-learning.js';
 import type { SkillLevel } from './skill-core.js';
 import {
   alignCards, compareSkillScreens, isVerificationScreen, parseAnswerSheet, regionKey, verificationSlots,
@@ -59,7 +60,7 @@ let busy = false;
 
 function setBusy(running: boolean) {
   busy = running;
-  for (const id of ['auditScreenshots','auditTruthPick','auditRefPick','auditRetry','auditScreen','auditSplit','auditConfirm'])
+  for (const id of ['auditScreenshots','auditTruthPick','auditRefPick','auditExamplesPick','auditApplyAnswers','auditRetry','auditScreen','auditSplit','auditConfirm'])
     el<HTMLInputElement | HTMLButtonElement>(id).disabled = running;
 }
 function pick(id: string, input: string) {
@@ -91,10 +92,18 @@ function answerSheet(): AnswerSheet {
   const images = [...answers.values()].filter(answer => !pendingScreens.has(answer.sha));
   return {kind: 'fgo-skill-truth', schemaVersion: 1, images};
 }
+function usableAnswers() {
+  return answerSheet().images.filter(image =>
+    image.split === 'tuning' && image.cards.some(card => !card.falseDetection) && trials.has(image.sha));
+}
 
 function updateSummary() {
   const host = el('auditSummary');
   const expected = answerSheet(), observed = report();
+  const apply = el<HTMLButtonElement>('auditApplyAnswers');
+  const usable = usableAnswers().length;
+  apply.disabled = busy || !usable;
+  apply.textContent = usable ? `正解を読み取りに反映（${usable}枚）` : '正解を読み取りに反映';
   const saveTruth = el<HTMLButtonElement>('auditTruthOut');
   saveTruth.disabled = !expected.images.length;
   saveTruth.textContent = expected.images.length ? `入力した正解を保存（${expected.images.length}枚）` : '入力した正解を保存';
@@ -616,7 +625,8 @@ async function readMaterialNames() {
 
 async function readBrowserLearning() {
   try {
-    return loadLearning((await readWorkflow()).learning);
+    const [saved, verified] = await Promise.all([readWorkflow(), readVerifiedLearning()]);
+    return mergeLearning(verified, loadLearning(saved.learning));
   } catch {
     return emptyLearning();
   }
@@ -702,6 +712,11 @@ function jsonInput(id: string, read: (data: unknown) => Promise<void>) {
 
 pick('auditTruthPick', 'auditTruthIn');
 pick('auditRefPick', 'auditRefs');
+pick('auditExamplesPick', 'auditExamplesIn');
+jsonInput('auditExamplesIn', async value => {
+  await applyVerifiedLearning(parseRecognitionExamples(value));
+  status('読み取り用データを適用しました。次のスクショの読み取りから使われます。');
+});
 jsonInput('auditTruthIn', async value => {
   const sheet = parseAnswerSheet(value);
   const additions = sheet.images.filter(image => {
@@ -837,6 +852,33 @@ async function reread(trial: Trial, answer: Answer, forced: VerificationScreen |
 el<HTMLButtonElement>('auditRetry').onclick = () => {
   const trial = trials.get(selected.value), answer = answers.get(selected.value);
   if (trial && answer) void reread(trial, answer, answer.screen);
+};
+el<HTMLButtonElement>('auditApplyAnswers').onclick = async () => {
+  const images = usableAnswers();
+  if (busy || !images.length) return;
+  const output = el('auditApplyStatus');
+  output.hidden = false;
+  setBusy(true);
+  let used = 0, cards = 0;
+  try {
+    output.textContent = '正解と画像を照合しています…';
+    const pack = emptyLearning();
+    for (const answer of images) {
+      const {capture} = trials.get(answer.sha)!;
+      const source = capture.screen === answer.screen ? capture
+        : await inspectScreenshot(capture.file, answer.sha, emptyLearning(), answer.screen);
+      const accepted = learnVerifiedCapture(source, answer, pack);
+      if (accepted) { used++; cards += accepted; }
+    }
+    if (!used) throw new Error('正解の位置と一致するカードを見つけられませんでした。');
+    await applyVerifiedLearning(pack);
+    output.textContent = `${used}枚・${cards}件の正解から読み取り用データを登録しました。次のスクショの読み取りから使われます。`;
+  } catch (error) {
+    output.textContent = errorMessage(error);
+  } finally {
+    setBusy(false);
+    render();
+  }
 };
 el<HTMLButtonElement>('auditTruthOut').onclick = () => downloadJson(answerSheet(), 'fgo-reading-answers.json');
 el<HTMLButtonElement>('auditReportOut').onclick = () => downloadJson(report(), 'fgo-reading-results.json');

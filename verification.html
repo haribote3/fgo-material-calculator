@@ -15,8 +15,12 @@
     <h1>スクショの読み取りチェック</h1>
     <div class="panel audit-inputs">
       <label class="label-wrap audit-upload"><span>スクショを追加</span><input id="auditScreenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
-      <button id="auditTruthPick" class="quiet" type="button">保存した入力を開く</button>
+      <div class="row-actions">
+        <button id="auditTruthPick" class="quiet" type="button">保存した入力を開く</button>
+        <button id="auditExamplesPick" class="secondary" type="button">読み取り用データを適用</button>
+      </div>
       <input id="auditTruthIn" type="file" accept=".json,application/json" hidden>
+      <input id="auditExamplesIn" type="file" accept=".json,application/json" hidden>
       <p id="auditStatus" class="status" role="status"></p>
       <details class="audit-options">
         <summary>照合・検証の設定</summary>
@@ -78,7 +82,10 @@
         <button id="auditTruthOut" type="button" class="secondary" disabled>入力した正解を保存</button>
         <button id="auditReportOut" type="button" class="secondary" disabled>自動で読み取った値を保存</button>
         <button id="auditSummaryOut" type="button" class="quiet" disabled>比較結果を保存</button>
+        <button id="auditApplyAnswers" type="button" disabled>正解を読み取りに反映</button>
       </div>
+      <p id="auditApplyStatus" class="status" role="status" hidden></p>
+      <p>正解と元の画像を開くと、読み取りの見本としてこのブラウザに保存できます。</p>
       <p>画像ごとに入力を確定すると、確定分をまとめて1つのJSONに保存できます。再開するときは、そのJSONと元の画像を開きます。</p>
     </section>
   </main>

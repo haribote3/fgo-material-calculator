@@ -2,6 +2,7 @@ import { validateCatalog, type Catalog } from './material-core.js';
 
 export const PLANNER_STORE = 'state';
 export const PLANNER_ENTRY = 'current';
+export const VERIFIED_LEARNING_ENTRY = 'workflow-verified-learning';
 
 export function openPlannerDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
