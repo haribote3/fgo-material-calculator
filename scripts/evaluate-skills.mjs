@@ -5,7 +5,7 @@ import {
 
 const [reportFile, truthFile] = process.argv.slice(2);
 if (process.argv.length !== 4) {
-  console.error('Usage: npm run evaluate:skills -- <predictions.json> <truth.json>');
+  console.error('Usage: npm run evaluate:readings -- <results.json> <answers.json>');
   process.exitCode = 1;
 } else {
   try {

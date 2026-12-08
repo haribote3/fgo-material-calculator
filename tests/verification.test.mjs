@@ -38,3 +38,16 @@ test('verification rejects duplicate screenshots and invalid skill values', () =
   assert.throws(() => parseAnswerSheet(truth([labelled, {...labelled, split:'tuning'}])), /重複/);
   assert.throws(() => parseAnswerSheet(truth([{...labelled, cards:[{...verified, levels:[0, 1, 11]}]}])), /レベル/);
 });
+
+test('material names and quantities are graded independently, including zero', () => {
+  const card = {bounds, item: '701', count: 0};
+  const expected = {sha, screen:'items', split:'holdout', missed:0, cards:[{...card, falseDetection:false}]};
+  const observed = {sha, screen:'items', forced:false, cards:[{...card, item:null, candidates:['702','701']}]};
+  const result = check([expected], [observed]).splits.holdout;
+  assert.deepEqual(result.material, {correct:0, wrong:1, blank:0, unlabeled:0});
+  assert.deepEqual(result.quantities, {correct:1, wrong:0, blank:0, unlabeled:0});
+  assert.equal(result.materialTop3Correct, 1);
+  assert.deepEqual(check([expected], [{...observed, cards:[{...observed.cards[0], count:null}]}]).splits.holdout.quantities,
+    {correct:0, wrong:0, blank:1, unlabeled:0});
+  assert.throws(() => parseAnswerSheet(truth([{...expected, cards:[{...expected.cards[0], count:-1}]}])), /所持数/);
+});

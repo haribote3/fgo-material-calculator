@@ -81,6 +81,7 @@ jobs:
           grep -Fq 'href="./verification.html"' "$RUNNER_TEMP/pages-index.html"
           curl "${curl_options[@]}" "$site/verification.html" -o "$RUNNER_TEMP/pages-verification.html"
           grep -Fq 'id="auditTruthOut"' "$RUNNER_TEMP/pages-verification.html"
+          grep -Fq 'マイルームの素材所持数一覧' "$RUNNER_TEMP/pages-verification.html"
           curl "${curl_options[@]}" "$site/app.js" -o "$RUNNER_TEMP/pages-app.js"
           grep -Fq 'Lv.10で計算' "$RUNNER_TEMP/pages-app.js"
           curl "${curl_options[@]}" "$site/planner.html" -o "$RUNNER_TEMP/pages-planner.html"

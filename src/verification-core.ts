@@ -2,9 +2,12 @@ import { H, W } from './layout-core.js';
 import { isId, validateRect, type Rect } from './recognition-core.js';
 import type { SkillLevel } from './skill-core.js';
 
-export type VerificationScreen = 'normal' | 'append' | 'exchange';
+type SkillScreen = 'normal' | 'append' | 'exchange';
+export type VerificationScreen = SkillScreen | 'items';
 export type ReferenceSplit = 'tuning' | 'holdout';
-type Values = { bounds: Rect; servant: string | null; levels: (SkillLevel | null)[] };
+type SkillValues = { bounds: Rect; servant: string | null; levels: (SkillLevel | null)[] };
+type MaterialValues = { bounds: Rect; item: string | null; count: number | null };
+type Values = SkillValues | MaterialValues;
 type Predicted = Values & { candidates: string[] };
 type Verified = Values & { falseDetection: boolean };
 
@@ -30,10 +33,10 @@ const list = (value: unknown, limit: number): unknown[] => {
 };
 
 export function isVerificationScreen(value: unknown): value is VerificationScreen {
-  return value === 'normal' || value === 'append' || value === 'exchange';
+  return value === 'normal' || value === 'append' || value === 'exchange' || value === 'items';
 }
 
-export const verificationSlots = (screen: VerificationScreen) => screen === 'normal' ? 3 : 5;
+export const verificationSlots = (screen: SkillScreen) => screen === 'normal' ? 3 : 5;
 export function regionKey({x, y, w, h}: Rect) { return `${x},${y},${w},${h}`; }
 
 function readValues(value: View, screen: VerificationScreen): Values {
@@ -41,6 +44,13 @@ function readValues(value: View, screen: VerificationScreen): Values {
   if (typeof rect.x !== 'number' || typeof rect.y !== 'number' || typeof rect.w !== 'number' || typeof rect.h !== 'number')
     throw new Error('カードの位置が正しくありません。');
   const bounds = validateRect({x: rect.x, y: rect.y, w: rect.w, h: rect.h}, W, H);
+  if (screen === 'items') {
+    const {item, count} = value;
+    if (item !== null && !isId(item)) throw new Error('素材IDが正しくありません。');
+    if (count !== null && (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0))
+      throw new Error('所持数は0以上の整数で入力してください。');
+    return {bounds, item, count};
+  }
   const servant = value.servant;
   if (servant !== null && !isId(servant)) throw new Error('図鑑番号が正しくありません。');
   const levels = list(value.levels, verificationSlots(screen)).map(level => {
@@ -101,7 +111,7 @@ export function parseRecognitionReport(value: unknown): RecognitionReport {
     const cards = rows.map(raw => {
       const card = asObject(raw);
       const candidates = list(card.candidates, 3).map(id => {
-        if (!isId(id)) throw new Error('候補の図鑑番号が正しくありません。');
+        if (!isId(id)) throw new Error('候補の識別番号が正しくありません。');
         return id;
       });
       return {...readValues(card, screen!), candidates};
@@ -133,6 +143,7 @@ const counts = () => ({
   images: 0, missingImages: 0, unknownScreen: 0, wrongScreen: 0, forced: 0,
   missed: 0, unmatchedTruth: 0, unmatchedPredictions: 0, falseDetections: 0,
   servant: score(), top3Correct: 0, levels: score(),
+  material: score(), materialTop3Correct: 0, quantities: score(),
 });
 
 export function compareSkillScreens(report: RecognitionReport, truth: AnswerSheet) {
@@ -162,11 +173,21 @@ export function compareSkillScreens(report: RecognitionReport, truth: AnswerShee
         continue;
       }
       if (!match) stats.unmatchedTruth++;
-      const best = match?.candidates[0] ?? match?.servant ?? null;
-      compare(stats.servant, card.servant, best);
-      if (card.servant !== null && best !== null && (match?.candidates.includes(card.servant) || card.servant === best))
-        stats.top3Correct++;
-      for (const [i, level] of card.levels.entries()) compare(stats.levels, level, match?.levels[i] ?? null);
+      if ('item' in card) {
+        const itemMatch = match && 'item' in match ? match : undefined;
+        const best = itemMatch?.candidates[0] ?? itemMatch?.item ?? null;
+        compare(stats.material, card.item, best);
+        compare(stats.quantities, card.count, itemMatch?.count ?? null);
+        if (card.item !== null && (itemMatch?.candidates.includes(card.item) || card.item === best))
+          stats.materialTop3Correct++;
+      } else {
+        const servantMatch = match && 'servant' in match ? match : undefined;
+        const best = servantMatch?.candidates[0] ?? servantMatch?.servant ?? null;
+        compare(stats.servant, card.servant, best);
+        if (card.servant !== null && (servantMatch?.candidates.includes(card.servant) || card.servant === best))
+          stats.top3Correct++;
+        for (const [i, level] of card.levels.entries()) compare(stats.levels, level, servantMatch?.levels[i] ?? null);
+      }
     }
     stats.unmatchedPredictions += (actual?.cards.length ?? 0) - pairs.size;
     observations.delete(expected.sha);
