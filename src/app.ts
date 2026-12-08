@@ -2,8 +2,8 @@ import { emptyPlan, type Plan } from './material-core.js';
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
 import { AtlasData, applySkillReadings, newServant, readWorkflow, saveWorkflow, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode } from './workflow-data.js';
-import { emptyLearning, inspectScreenshot, learnRow, loadLearning, savedServantReferences, suggestReading, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
-import { mergeServantReferences, validateServantReferences } from './servant-references.js';
+import { emptyLearning, faceIconReference, inspectScreenshot, learnRow, loadLearning, savedServantReferences, suggestReading, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
+import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import type { Screen } from './layout-core.js';
 import type { SkillLevel } from './skill-core.js';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -340,6 +340,8 @@ function renderReview() {
   const rendered = groups.map(batch => {
     const code = batch[0].code;
     const data = items ? stockCount(batch) : stats ? combinedValues(batch, reviewKind as SkillMode) : code || null;
+    const itemCandidates = new Set(batch.flatMap(row =>
+      row.screen === 'items' && row.countCandidate !== undefined ? [row.countCandidate] : []));
     const uncertain = !code || data === null || Array.isArray(data) && data.some(v => v === null);
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' : '読み取り済み';
     const hasCandidates = batch[0].screen !== 'items' && batch[0].candidateIds?.length;
@@ -347,6 +349,8 @@ function renderReview() {
     const name = button(label, () => showEditor(batch), 'table-row-button');
     name.setAttribute('aria-label', `${label} ${batch[0].source} ${batch[0].row + 1}行 ${batch[0].column + 1}列`);
     let value: string | HTMLElement = data === null ? '' : items ? fmt(data as number) : `No.${data}`;
+    if (items && data === null && itemCandidates.size === 1)
+      value = `${fmt([...itemCandidates][0])}（候補）`;
     if (stats && Array.isArray(data)) {
       const wrap = node('span', '', 'read-levels');
       for (const [i, value] of data.entries()) {
@@ -380,6 +384,12 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
     image.src = active.preview;
     image.alt = '選んだスクリーンショットの拡大';
     preview.replaceChildren(image, node('p', active.source));
+    if (active.screen === 'items' && active.numberPreview) {
+      const numberImage = node('img');
+      numberImage.src = active.numberPreview;
+      numberImage.alt = '所持数の切り出し';
+      preview.append(numberImage);
+    }
     const picker = directoryPicker(item, active.code);
     const displayFields: HTMLElement[] = [];
     const candidates = node('div');
@@ -406,7 +416,7 @@ function showEditor(batch: Reading[], onSaved?: () => void) {
     number.min = '0';
     number.step = '1';
     number.inputMode = 'numeric';
-    number.value = String(active.count ?? '');
+    number.value = String(active.count ?? (active.screen === 'items' ? active.countCandidate : undefined) ?? '');
     const skillFields = active.values.map(levelSelect);
     if (item)
       displayFields.push(labelled('所持数', number));
@@ -673,24 +683,45 @@ on('backupOut', 'click', () => downloadJson(plan, 'fgo-skill-plan.json'));
 on('backupPick', 'click', () => el('backupIn').click());
 on('servantRefsOut', 'click', () => downloadJson(savedServantReferences(learning), 'fgo-servant-references.json'));
 on('servantRefsPick', 'click', () => el('servantRefsIn').click());
+async function addServantReferences(incoming: ServantReferences) {
+  const next = mergeServantReferences(savedServantReferences(learning), incoming);
+  const added = next.centered.length + next.legacy.length - learning.servants.length - learning.legacyServants.length;
+  learning.servants = next.centered;
+  learning.legacyServants = next.legacy;
+  for (const reading of allRows()) {
+    if (!appliedRows.has(reading)) suggestServantIdentity(reading, learning);
+  }
+  save();
+  if (view === 'review') showReview();
+  await saving;
+  setStatus('servantRefsStatus', `サーヴァントの参照を${added}件追加しました。`);
+}
+on('servantFacesPick', 'click', () => el('servantFacesIn').click());
+on('servantFacesIn', 'change', async () => {
+  const input = el<HTMLInputElement>('servantFacesIn');
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  if (!files.length) return;
+  try {
+    if (files.length > 30) throw new Error('一度に30枚まで選べます。');
+    const incoming = emptyServantReferences();
+    for (const file of files) {
+      const id = file.name.match(/^(?:No\.?\s*)?([1-9]\d*)(?:-\d+)?\.(?:png|jpe?g|webp)$/i)?.[1];
+      if (!id) throw new Error(`${file.name} のファイル名を図鑑番号にしてください。`);
+      incoming.centered.push(await faceIconReference(file, id));
+    }
+    await addServantReferences(incoming);
+  } catch (error) {
+    setStatus('servantRefsStatus', `顔アイコンを追加できませんでした。${errorText(error)}`, true);
+  }
+});
 on('servantRefsIn', 'change', async () => {
   const input = el<HTMLInputElement>('servantRefsIn'), file = input.files?.[0];
   input.value = '';
   if (!file) return;
   try {
     if (file.size > 12 * 1024 * 1024) throw new Error('参照JSONは12 MiB以内です。');
-    const incoming = validateServantReferences(JSON.parse(await file.text()));
-    const next = mergeServantReferences(savedServantReferences(learning), incoming);
-    const added = next.centered.length + next.legacy.length - learning.servants.length - learning.legacyServants.length;
-    learning.servants = next.centered;
-    learning.legacyServants = next.legacy;
-    for (const reading of allRows()) {
-      if (!appliedRows.has(reading)) suggestServantIdentity(reading, learning);
-    }
-    save();
-    if (view === 'review') showReview();
-    await saving;
-    setStatus('servantRefsStatus', `サーヴァントの参照を${added}件追加しました。`);
+    await addServantReferences(validateServantReferences(JSON.parse(await file.text())));
   } catch (error) {
     setStatus('servantRefsStatus', `参照JSONを取り込めませんでした。${errorText(error)}`, true);
   }

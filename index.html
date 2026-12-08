@@ -76,7 +76,10 @@
         <button id="servantRefsOut" class="secondary" type="button">識別JSONを書き出す</button>
         <button id="servantRefsPick" class="secondary" type="button">識別JSONを読み込む</button>
         <input id="servantRefsIn" type="file" accept=".json,application/json" hidden>
+        <button id="servantFacesPick" class="secondary" type="button">顔アイコンを追加</button>
+        <input id="servantFacesIn" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
       </div>
+      <p>顔アイコンのファイル名は「図鑑番号.png」にします。絵柄違いには「129-2.png」のように番号を付けられます。</p>
       <p id="servantRefsStatus" class="status" role="status"></p>
     </details>
     <hr>

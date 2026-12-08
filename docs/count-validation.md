@@ -1,5 +1,13 @@
 # Local count recognition
 
+The public workflow centers the game image at a uniform scale before finding item cards. It maps the count crop back to the original image, tries the narrow crop and a vertically expanded crop, and compares glyphs across multiple brightness thresholds. A plausible result from one configuration is shown for review. The item still needs an identity before its stock can be applied.
+
+On the public Chinese-language [Chaldea item-list example](https://github.com/chaldea-center/chaldea-docs/blob/main/docs/guide/import_data.md#item-recognition), the old workflow detected none of the eight complete item cards. The revised workflow found all eight and displayed eight correct quantities, including three marked as candidates. A 75% scale, JPEG-compressed copy of the same image produced six correct values and two blanks. These variants test image handling and share the same source. The fixture is for local evaluation only.
+
+The design follows [fgosccalc's ownership-label alignment](https://github.com/fgosc/fgosccalc/blob/master/img2str.py#L832-L852) and [Capy Drop Parser's card-relative count crop](https://github.com/atlasacademy/capy-drop-parser/blob/master/fgo_mat_counter.py#L162-L195). This workflow locates the number band by brightness and position within an item card.
+
+## Original count laboratory
+
 PoC-06. Input: manually selected JP item list profile, 1536:707 near aspect. Normalized ROI x+139 to x+368, y+78..108 within a complete item card; this excludes the left owned label and right suffix. Use min RGB >=150 and channel spread <=70, remove isolated 8-neighbor pixels, segment horizontal foreground runs, reject clipped or abnormal shapes/baseline/gaps, normalize each mask to 12×20, compare to locally trained labeled templates with squared binary pixel distance, aspect and height penalties. Full 0..9 and comma coverage required. Validate grouped number grammar and safe integer range. Provisional score/gap warnings are not calibrated confidence. Never automatically verify a candidate. Users confirm each item ID and count; changing either invalidates confirmation.
 
 Real-image local equivalent trial: training used eight manually labeled item counts from one supplied screenshot; holdout used a different supplied screenshot. All 8 counts and 43 glyphs matched, including commas; no warnings at the provisional threshold. 36 distinct templates derived; only local private template pack, not shipped with application. This limited same-device/same-UI trial does not estimate real-world error rates or generalize to other formats. No raw images, individual count values, or glyph features are stored in the Git repository. CI uses artificial images only.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   atlasPortraitRegion, emptyServantReferences, exchangePortraitRegions, portraitRegion, rankServantReferences,
-  mergeServantReferences, registerServantReference, suggestServant, validateServantReferences,
+  FACE_VARIANT_PREFIX, mergeServantReferences, registerServantReference, suggestServant, validateServantReferences,
 } from '../dist/servant-references.js';
 
 const hash = 'c'.repeat(64);
@@ -76,4 +76,10 @@ test('reference import keeps local corrections and older-format portraits as sug
   assert.deepEqual(merged.centered.map(entry => entry.id), ['268','270']);
   assert.deepEqual(merged.legacy.map(entry => entry.id), ['271']);
   assert.deepEqual(mergeServantReferences(merged, incoming), merged);
+});
+
+test('a separately imported face icon suggests a known name on first use and requires review', () => {
+  const bold = {...close, rgb: Array.from({length:192}, (_, i) => (i % 24) * 6)};
+  const pack = {...emptyServantReferences(), centered: [ref('268', FACE_VARIANT_PREFIX+'imported', bold)]};
+  assert.deepEqual(suggestServant({centered:bold, legacy:bold}, pack), {id:'', candidates:['268']});
 });

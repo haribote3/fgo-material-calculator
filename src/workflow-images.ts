@@ -1,9 +1,10 @@
-import { detectLayout, H, W, type Layout, type Screen } from './layout-core.js';
-import { addLocalReference, localImageFeature } from './local-references.js';
-import { featureDistances, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
-import { emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
+import { CONFIG, detectLayout, H, W, type Layout, type Screen } from './layout-core.js';
+import { addLocalReference, imageDigest, localImageFeature } from './local-references.js';
+import { featureDistances, isId, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
+import { atlasPortraitRegion, FACE_VARIANT_PREFIX, emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
 import { addOutlineExamples, emptyOutlinePack, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
 import { emptyTemplates, extractCountGlyphs, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
+import { numberGlyphAlternatives } from './item-number.js';
 import { slotCount, type SkillMode } from './workflow-data.js';
 import type { SkillLevel } from './skill-core.js';
 type SkillScreen = Exclude<Screen, 'items'>;
@@ -22,6 +23,9 @@ export type Reading = {
   screen: 'items';
   icon?: Feature;
   glyphs?: Glyph[];
+  numberOptions?: Glyph[][];
+  countCandidate?: number;
+  numberPreview?: string;
 } | {
   screen: SkillScreen;
   portrait?: PortraitFeatures;
@@ -68,11 +72,25 @@ const canvas = (w: number, h: number) => {
   view.height = h;
   return view.getContext('2d', { willReadFrequently: true })!;
 };
-const crop = (source: HTMLCanvasElement, rect: Rect) => {
-  const context = canvas(rect.w, rect.h);
-  context.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+const crop = (source: CanvasImageSource, rect: Rect, width = rect.w, height = rect.h) => {
+  const context = canvas(width, height);
+  context.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, width, height);
   return context.canvas;
 };
+export async function faceIconReference(file: File, id: string): Promise<Reference> {
+  if (!isId(id)) throw new Error('図鑑番号を指定してください。');
+  if (file.size > 4 * 1024 * 1024) throw new Error('顔アイコンは1枚4 MiB以内です。');
+  const icon = await createImageBitmap(file);
+  try {
+    if (icon.width !== icon.height || icon.width < 48 || icon.width > 2048)
+      throw new Error('48〜2,048pxの正方形の顔アイコンを選んでください。');
+    const sha = await imageDigest(file);
+    const feature = localImageFeature(crop(icon, atlasPortraitRegion(icon.width)));
+    return {id, variant: `${FACE_VARIANT_PREFIX}${sha}`, label: id, sourceSha256: sha, feature};
+  } finally {
+    icon.close();
+  }
+}
 function layoutScore(layout: Layout) {
   const complete = layout.cells.filter(cell => cell.complete);
   if (!complete.length)
@@ -96,17 +114,38 @@ function genericCountTemplates() {
   if (countFontExamples)
     return countFontExamples;
   const ctx = canvas(229, 30);
-  ctx.font = 'bold 25px Arial, sans-serif';
-  const templates = [];
-  for (const label of ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '1,234']) {
+  const templates: TemplatePack['templates'] = [];
+  const paint = () => {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, 229, 30);
     ctx.fillStyle = '#fff';
-    ctx.fillText(label, 12, 22);
+  };
+  const collect = (label: string) => {
     try {
       templates.push(...trainCount(extractCountGlyphs(ctx.getImageData(0, 0, 229, 30).data), label, '0'.repeat(64)));
+    } catch { /* Font rasterization can produce a glyph that the segmenter rejects. */ }
+  };
+  for (const font of ['24px Arial', '25px Arial', '26px Arial', 'bold 25px Arial', '25px sans-serif']) {
+    ctx.font = font;
+    for (const label of ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '1,234']) {
+      paint();
+      ctx.fillText(label, 12, 22);
+      collect(label);
     }
-    catch { /* The host font can lack a usable glyph. */ }
+  }
+  // Include a footless one, found in many fonts used by game interfaces.
+  for (const weight of [2.2, 2.8, 3.4]) {
+    paint();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = weight;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(12, 11);
+    ctx.lineTo(18, 6);
+    ctx.lineTo(18, 22);
+    ctx.stroke();
+    collect('1');
   }
   countFontExamples = mergeTemplates(emptyTemplates(), templates);
   return countFontExamples;
@@ -142,16 +181,23 @@ export function suggestReading(row: Reading, pack: Learning) {
     return;
   if (row.screen === 'items' && row.icon) {
     row.code ||= itemMatch(row.icon, pack.items);
-    if (!row.glyphs?.length)
-      return;
+    const options = row.numberOptions ?? [];
+    if (!options.length) return;
     const fallback = genericCountTemplates();
     const missing = templateCoverage(pack.counts);
     const templates = missing.length ? mergeTemplates(pack.counts, fallback.templates.filter(t => missing.includes(t.char))) : pack.counts;
-    if (templateCoverage(templates).length)
-      return;
-    const result = recognizeCount(row.glyphs, templates);
-    if (!result.warnings.length)
-      row.count = result.candidate;
+    if (templateCoverage(templates).length) return;
+    const passes = options.map(glyphs => ({glyphs, result: recognizeCount(glyphs, templates)}));
+    const reliable = passes.filter(({result}) => !result.warnings.length && result.candidate !== null);
+    const values = new Set(reliable.map(({result}) => result.candidate!));
+    row.count = null;
+    row.countCandidate = undefined;
+    if (values.size === 1) {
+      row.countCandidate = reliable[0].result.candidate!;
+      row.glyphs = reliable[0].glyphs;
+      if (reliable.length >= 2) row.count = row.countCandidate;
+    }
+
   }
   else if (row.screen !== 'items' && row.portrait) {
     suggestServantIdentity(row, pack);
@@ -176,58 +222,99 @@ export function suggestReading(row: Reading, pack: Learning) {
     });
   }
 }
+function detectFrame(pixels: Uint8ClampedArray, requested?: Screen) {
+  const normal = [detectLayout(pixels, 'normal'), detectLayout(pixels, 'normal', true)]
+    .sort((a, b) => layoutScore(b) - layoutScore(a))[0];
+  const layouts = [normal, detectLayout(pixels, 'append'), detectLayout(pixels, 'items')];
+  if (requested)
+    return requested === 'exchange' ? {...layouts[1], screen: requested} : layouts.find(layout => layout.screen === requested);
+  const [best, next] = layouts.sort((a, b) => layoutScore(b) - layoutScore(a));
+  if (layoutScore(best) > 0 && layoutScore(best) - layoutScore(next) >= .9) return best;
+}
+
 export async function inspectScreenshot(file: File, sha: string, pack: Learning, requested?: Screen): Promise<Capture> {
   if (file.size > 40 * 1024 * 1024)
     throw new Error('画像の容量が40 MiBを超えています。');
   const bitmap = await createImageBitmap(file);
-  const ctx = canvas(W, H), thumb = canvas(320, Math.max(1, Math.min(320, Math.round(320 * bitmap.height / bitmap.width))));
   try {
     if (bitmap.width * bitmap.height > 32000000)
       throw new Error('画像が3,200万画素を超えています。');
+    const thumb = canvas(320, Math.max(1, Math.min(320, Math.round(320 * bitmap.height / bitmap.width))));
     thumb.drawImage(bitmap, 0, 0, thumb.canvas.width, thumb.canvas.height);
-    ctx.drawImage(bitmap, 0, 0, W, H);
-  }
-  finally {
+    const preview = thumb.canvas.toDataURL('image/jpeg', .8);
+    const ctx = canvas(W, H);
+    const width = bitmap.width * H / bitmap.height;
+    // FGO aligns the lists in the center and changes the side margins with the aspect ratio.
+    const detect = (frameWidth: number) => {
+      const left = (W - frameWidth) / 2;
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(bitmap, left, 0, frameWidth, H);
+      const layout = detectFrame(ctx.getImageData(0, 0, W, H).data, requested);
+      return {left, width: frameWidth, layout};
+    };
+    let frame = detect(Math.abs(width - W) < 8 ? W : width);
+    if (!frame.layout?.cells.some(cell => cell.complete) && frame.width !== W)
+      frame = detect(W);
+    const {layout} = frame;
+    const capture: Capture = {file, sha, preview, screen: layout?.screen ?? requested, rows: [], message: ''};
+    if (!layout) {
+      capture.message = '画面の種類を確認してください。';
+      return capture;
+    }
+    const original = (rect: Rect): Rect => {
+      const scaleX = bitmap.width / frame.width, scaleY = bitmap.height / H;
+      return {x:(rect.x - frame.left) * scaleX, y:rect.y * scaleY, w:rect.w * scaleX, h:rect.h * scaleY};
+    };
+    const screen = layout.screen;
+    for (const cell of layout.cells.filter(cell => cell.complete)) {
+      const {row, column, card, regions} = cell;
+      const entry = {
+        key: `${sha}:${row}:${column}`, source: file.name, sha, row, column,
+        preview: crop(ctx.canvas, card).toDataURL('image/png'), code: '', count: null, verified: false,
+      };
+      let reading: Reading;
+      if (screen === 'items') {
+        reading = {...entry, screen, values: [], icon: localImageFeature(crop(ctx.canvas, regions.icon))};
+        const digits = regions.countDigits;
+        const extended = { ...digits, y: digits.y - 8, h: digits.h + 14 };
+        const source = original(extended);
+        const numberCanvas = crop(bitmap, source, Math.max(1, Math.round(source.w)), Math.max(1, Math.round(source.h)));
+        const number = numberCanvas.getContext('2d')!.getImageData(0, 0, numberCanvas.width, numberCanvas.height);
+        reading.numberPreview = numberCanvas.toDataURL('image/png');
+        reading.numberOptions = numberGlyphAlternatives(number);
+        const fixed = crop(bitmap, original(digits), digits.w, digits.h).getContext('2d')!;
+        try {
+          reading.glyphs = extractCountGlyphs(fixed.getImageData(0, 0, digits.w, digits.h).data);
+          reading.numberOptions.unshift(reading.glyphs);
+        } catch { /* The adaptive crop still gets a chance to read the number. */ }
+        reading.glyphs ??= reading.numberOptions[0];
+
+      } else {
+        const feature = (rect: Rect) => localImageFeature(crop(ctx.canvas, rect));
+        const portrait: PortraitFeatures = {centered: feature(portraitRegion(card)), legacy: feature(regions.portrait)};
+        portrait.exchange = exchangePortraitRegions(card).map(feature);
+        // Portraits are framed differently in standalone icons and cards with a level banner.
+        const iconCrops = [
+          [.13, .16, .74, .28], [.13, .23, .74, .28], [.13, .30, .74, .28],
+          [.08, .22, .66, .22], [.14, .27, .66, .16], [.14, .22, .74, .22],
+        ];
+        portrait.iconRegions = [portrait.centered, ...iconCrops.map(([left, top, width, height]) => feature({
+          x: card.x + Math.round(card.w * left), y: card.y + Math.round(card.h * top),
+          w: Math.round(card.w * width), h: Math.round(card.h * height),
+        }))];
+        const {w, h} = CONFIG[screen];
+        const cardContext = crop(ctx.canvas, card, w, h).getContext('2d')!;
+        reading = {...entry, screen, portrait, values: Array(slotCount[skillMode(screen)]).fill(null),
+          outline: outlinedPixels(cardContext.getImageData(0, 0, w, h).data, w, h)};
+      }
+      suggestReading(reading, pack);
+      capture.rows.push(reading);
+    }
+    capture.message = capture.rows.length ? `${capture.rows.length}件の候補` : 'カードを検出できませんでした。画像を見ながら手入力できます。';
+    return capture;
+  } finally {
     bitmap.close();
   }
-  const preview = thumb.canvas.toDataURL('image/jpeg', .8);
-  const data = ctx.getImageData(0, 0, W, H).data;
-  const sorted = (['normal', 'append', 'items'] as Screen[]).map(screen => detectLayout(data, screen)).sort((a, b) => layoutScore(b) - layoutScore(a));
-  const strongest = sorted[0];
-  const layout = requested ? sorted.find(item => item.screen === requested) ?? detectLayout(data, requested)
-    : layoutScore(strongest) > 0 && layoutScore(strongest) - layoutScore(sorted[1]) >= .9 ? strongest : undefined;
-  const capture: Capture = { file, sha, preview, screen: layout?.screen ?? requested, rows: [], message: '' };
-  if (!layout) {
-    capture.message = '画面の種類を確認してください。';
-    return capture;
-  }
-  const screen = layout.screen;
-  for (const cell of layout.cells.filter(cell => cell.complete)) {
-    const { row, column, card, regions } = cell;
-    const entry = { key: `${sha}:${row}:${column}`, source: file.name, sha, row, column,
-      preview: crop(ctx.canvas, card).toDataURL('image/png'), code: '', count: null, verified: false };
-    let reading: Reading;
-    if (screen === 'items') {
-      reading = { ...entry, screen, values: [], icon: localImageFeature(crop(ctx.canvas, regions.icon)) };
-      const digits = regions.countDigits;
-      try {
-        reading.glyphs = extractCountGlyphs(ctx.getImageData(digits.x, digits.y, digits.w, digits.h).data);
-      }
-      catch { /* The editing dialog preserves the source crop for manual entry. */ }
-    }
-    else {
-      const feature = (rect: Rect) => localImageFeature(crop(ctx.canvas, rect));
-      const portrait: PortraitFeatures = { centered: feature(portraitRegion(card)), legacy: feature(regions.portrait) };
-      // The same small position adjustments help with scaling on either list.
-      portrait.exchange = exchangePortraitRegions(card).map(feature);
-      reading = { ...entry, screen, portrait, values: Array(slotCount[skillMode(screen)]).fill(null),
-        outline: outlinedPixels(ctx.getImageData(card.x, card.y, card.w, card.h).data, card.w, card.h) };
-    }
-    suggestReading(reading, pack);
-    capture.rows.push(reading);
-  }
-  capture.message = capture.rows.length ? `${capture.rows.length}件の候補` : 'カードを検出できませんでした。画像を見ながら手入力できます。';
-  return capture;
 }
 export function learnRow(row: Reading, pack: Learning) {
   const variant = `${row.sha}:${row.row}:${row.column}`;

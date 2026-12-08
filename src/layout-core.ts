@@ -7,13 +7,15 @@ export const CONFIG={
   exchange:{x:232,dx:137.2,cols:8,w:122,h:134,pitch:146.3,top:160},
   items:{x:319,dx:436,cols:2,w:420,h:126,pitch:141.1,top:96}
 } as const;
+const NORMAL_LARGE = { x: 212, dx: 152.4, cols: 6, w: 136, h: 148, pitch: 163.7, top: 160 };
 export type Cell={row:number;column:number;complete:boolean;card:Rect;regions:Record<string,Rect>};
 export type Layout={screen:Screen;rows:{start:number;end:number;complete:boolean;detectedColumns:number}[];cells:Cell[];warnings:string[]};
 const median=(a:number[])=>{a.sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2;};
 const box=(x:number,y:number,w:number,h:number):Rect=>({x,y,w,h});
-export function detectLayout(rgba:Uint8ClampedArray,screen:Screen):Layout{
+export function detectLayout(rgba:Uint8ClampedArray,screen:Screen,large=false):Layout{
   if(rgba.length!==W*H*4||!Object.hasOwn(CONFIG,screen))throw new Error('Unsupported screen or normalized image');
-  const c=CONFIG[screen],xs=Array.from({length:c.cols},(_,i)=>Math.floor(c.x+i*c.dx));
+  const base=CONFIG[screen],c=large && screen==='normal'?NORMAL_LARGE:base;
+  const xs=Array.from({length:c.cols},(_,i)=>Math.floor(c.x+i*c.dx));
   const edge=(y:number,x:number)=>{const a=(y*W+x)*4,b=a+4;return (Math.abs(rgba[a]-rgba[b])+Math.abs(rgba[a+1]-rgba[b+1])+Math.abs(rgba[a+2]-rgba[b+2]))/3;};
   const maxEdge=(y:number,start:number)=>{let v=0;for(let x=start;x<start+7;x++)v=Math.max(v,edge(y,x));return v;};
   const columnScores=xs.map(x=>Array.from({length:H},(_,y)=>[maxEdge(y,x-3),maxEdge(y,x+c.w-4)]));
@@ -43,17 +45,20 @@ export function detectLayout(rgba:Uint8ClampedArray,screen:Screen):Layout{
       detectedColumns++;
       const regions:Record<string,Rect>={};
       if(actualComplete){
+        const scaled=(left:number,top:number,width:number,height:number)=>
+          box(x+Math.round(left*c.w/base.w),y+Math.round(top*c.h/base.h),
+            Math.round(width*c.w/base.w),Math.round(height*c.h/base.h));
         if(screen==='items'){
           regions.icon=box(x+7,y+7,106,106);
           regions.name=box(x+126,y+5,285,37);
           regions.count=box(x+130,y+48,281,65);
           regions.countDigits=box(x+139,y+78,c.w-191,30); // number only; exclude name, label and 個 suffix
         }else{
-          regions.portrait=box(x+7,y+21,c.w-14,screen==='normal'?87:92);
-          regions.classIcon=box(x+1,y+1,36,34);
-          regions.topText=box(x+36,y+3,c.w-40,23);
-          regions.status=box(x+12,y+48,c.w-24,29);
-          regions.skills=screen==='normal'?box(x+29,y+76,c.w-34,24):box(x+14,y+78,c.w-19,screen==='append'?21:24);
+          regions.portrait=scaled(7,21,base.w-14,screen==='normal'?87:92);
+          regions.classIcon=scaled(1,1,36,34);
+          regions.topText=scaled(36,3,base.w-40,23);
+          regions.status=scaled(12,48,base.w-24,29);
+          regions.skills=screen==='normal'?scaled(29,76,base.w-34,24):scaled(14,78,base.w-19,screen==='append'?21:24);
           // Coin text exists in some append-strengthen displays only. This is a candidate ROI, not a count.
           if(screen==='append')regions.coinCandidate=box(x+6,y+99,c.w-12,22);
         }

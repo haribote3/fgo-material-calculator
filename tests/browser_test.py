@@ -720,6 +720,37 @@ try:
         app.reload()
         app.locator('a[data-view="goals"]').click()
         expect(app.locator('#goalServant')).to_be_disabled()
+        app.locator('a[data-view="import"]').click()
+        widescreen=app.evaluate("""() => {
+            const image=document.createElement('canvas');
+            image.width=1258; image.height=707;
+            const ctx=image.getContext('2d');
+            ctx.fillStyle='#162a4a'; ctx.fillRect(0,0,1257,707);
+            ctx.font='25px Arial'; ctx.textAlign='right';
+            for (const [x, value] of [[180,'98'],[616,'56']]) {
+                ctx.fillStyle='#cec6a5';ctx.fillRect(x,114,420,126);
+                ctx.fillStyle='#435b83';ctx.fillRect(x+130,165,278,65);
+                ctx.fillStyle='#fff';ctx.fillText(value,x+361,216);
+            }
+            return image.toDataURL().split(',')[1];
+        }""")
+        app.locator('#screenshots').set_input_files({'name':'16-9-items.png','mimeType':'image/png','buffer':base64.b64decode(widescreen)})
+        expect(app.locator('#captures')).to_contain_text('素材所持数')
+        app.locator('#openReview').click()
+        expect(app.locator('#reviewTable')).to_contain_text('98')
+        expect(app.locator('#reviewTable')).to_contain_text('56')
+        app.locator('#reviewTable tbody button').first.click()
+        expect(app.get_by_alt_text('所持数の切り出し')).to_be_visible()
+        expect(app.get_by_label('所持数',exact=True)).to_have_value('98')
+        app.locator('#closeEditor').click()
+        app.locator('#settings').click()
+        app.get_by_text('サーヴァント識別データ',exact=True).click()
+        app.locator('#servantFacesIn').set_input_files({'name':'268-2.png','mimeType':'image/png','buffer':png(size=128)})
+        expect(app.locator('#servantRefsStatus')).to_contain_text('1件追加')
+        with app.expect_download() as imported_face:
+            app.locator('#servantRefsOut').click()
+        saved_icon=json.loads(imported_face.value.path().read_bytes())['centered'][0]
+        assert saved_icon['id']=='268' and saved_icon['variant'].startswith('face-icon:')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not errors,errors
         print('PASS public desktop/mobile workflow, screenshot isolation, Lv.10 calculation, stock zero, autosave and JSON restore')

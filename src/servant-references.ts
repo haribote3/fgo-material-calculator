@@ -1,9 +1,10 @@
 import { addLocalReference } from './local-references.js';
 import { featureDistances, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
 
-export type PortraitFeatures = { centered: Feature; legacy: Feature; exchange?: readonly Feature[] };
+export type PortraitFeatures = { centered: Feature; legacy: Feature; exchange?: readonly Feature[]; iconRegions?: readonly Feature[] };
 export type ServantReferences = { schemaVersion: 2; kind: 'servant'; centered: Reference[]; legacy: Reference[] };
 export type ServantCandidate = { id: string; distance: number };
+export const FACE_VARIANT_PREFIX = 'face-icon:';
 
 export const emptyServantReferences = (): ServantReferences =>
   ({ schemaVersion: 2, kind: 'servant', centered: [], legacy: [] });
@@ -80,11 +81,16 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
   const hasDetail = rgb.some((value, i) => Math.abs(value - rgb[i % 3]) > 12);
   if (!hasDetail) return { id: '', candidates: [] as string[] };
 
-  const centered = rank([features.centered], pack.centered, .45, .19);
-  const adjusted = features.exchange?.length ? rank(features.exchange, pack.centered, .45, .19) : [];
+  const confirmed = pack.centered.filter(ref => !ref.variant.startsWith(FACE_VARIANT_PREFIX));
+  const icons = pack.centered.filter(ref => ref.variant.startsWith(FACE_VARIANT_PREFIX));
+  const centered = rank([features.centered], confirmed, .45, .19);
+  const adjusted = features.exchange?.length ? rank(features.exchange, confirmed, .45, .19) : [];
+  const [icon, otherIcon] = rank(features.iconRegions ?? [features.centered], icons, .45, .26);
+  const gallery = icon && icon.distance <= .213 && (!otherIcon || otherIcon.distance - icon.distance >= .018)
+    ? [icon] : [];
   const legacy = rank([features.legacy], pack.legacy, .65, .18);
   const bestById = new Map<string, number>();
-  for (const {id, distance} of [...centered, ...adjusted, ...legacy]) {
+  for (const {id, distance} of [...centered, ...adjusted, ...legacy, ...gallery]) {
     bestById.set(id, Math.min(distance, bestById.get(id) ?? Infinity));
   }
   const sorted = [...bestById].sort(([id1, a], [id2, b]) => a - b || Number(id1) - Number(id2));
