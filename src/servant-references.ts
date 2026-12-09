@@ -5,6 +5,7 @@ export type PortraitFeatures = { centered: Feature; legacy: Feature; exchange?: 
 export type ServantReferences = { schemaVersion: 2; kind: 'servant'; centered: Reference[]; legacy: Reference[] };
 export type ServantCandidate = { id: string; distance: number };
 export const FACE_VARIANT_PREFIX = 'face-icon:';
+export const ATLAS_PILOT_VARIANT_PREFIX = 'atlas-face:';
 
 export const emptyServantReferences = (): ServantReferences =>
   ({ schemaVersion: 2, kind: 'servant', centered: [], legacy: [] });
@@ -81,7 +82,8 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
   const hasDetail = rgb.some((value, i) => Math.abs(value - rgb[i % 3]) > 12);
   if (!hasDetail) return { id: '', candidates: [] as string[] };
 
-  const confirmed = pack.centered.filter(ref => !ref.variant.startsWith(FACE_VARIANT_PREFIX));
+  const confirmed = pack.centered.filter(ref =>
+    !ref.variant.startsWith(FACE_VARIANT_PREFIX) && !ref.variant.startsWith(ATLAS_PILOT_VARIANT_PREFIX));
   const icons = pack.centered.filter(ref => ref.variant.startsWith(FACE_VARIANT_PREFIX));
   // The margin uses nearby alternatives even when they are too far away to show as candidates.
   const centered = rank([features.centered], confirmed, .45, .24);
@@ -107,6 +109,14 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
     // Show a weaker match only when it has a clear lead or both crops support it.
     return distance <= .185 && (gap >= .05 || aligned && gap >= .035);
   }).slice(0, 3).map(([candidate]) => candidate);
+  if (!id && candidates.length < 3) {
+    const pilot = pack.centered.filter(ref => ref.variant.startsWith(ATLAS_PILOT_VARIANT_PREFIX));
+    const [best, next] = rank(features.iconRegions ?? [features.centered], pilot, .35, .22);
+    // The pilot has a single illustration per servant. Keep uncertain matches out
+    // and leave automatic assignment to confirmed screenshot references.
+    if (best && best.distance <= .15 && (!next || next.distance - best.distance >= .04) && !candidates.includes(best.id))
+      candidates.push(best.id);
+  }
   return {id, candidates};
 }
 

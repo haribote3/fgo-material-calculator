@@ -3,7 +3,8 @@ import test from 'node:test';
 import {emptyLearning, suggestReading, suggestServantIdentity} from '../dist/workflow-images.js';
 import {
   atlasPortraitRegion, emptyServantReferences, exchangePortraitRegions, portraitRegion, rankServantReferences,
-  FACE_VARIANT_PREFIX, mergeServantReferences, registerServantReference, suggestServant, validateServantReferences,
+  ATLAS_PILOT_VARIANT_PREFIX, FACE_VARIANT_PREFIX, mergeServantReferences, registerServantReference, suggestServant,
+  validateServantReferences,
 } from '../dist/servant-references.js';
 
 const hash = 'c'.repeat(64);
@@ -108,4 +109,15 @@ test('a separately imported face icon suggests a known name on first use and req
   const bold = {...close, rgb: Array.from({length:192}, (_, i) => (i % 24) * 6)};
   const pack = {...emptyServantReferences(), centered: [ref('268', FACE_VARIANT_PREFIX+'imported', bold)]};
   assert.deepEqual(suggestServant({centered:bold, legacy:bold}, pack), {id:'', candidates:['268']});
+});
+
+test('the automatic Atlas gallery only suggests strong names and preserves confirmed matches', () => {
+  const detailed = {...close, rgb: Array.from({length:192}, (_, i) => (i % 24) * 6)};
+  const portrait = {centered:detailed, legacy:detailed};
+  const pack = {...emptyServantReferences(), centered: [ref('5', ATLAS_PILOT_VARIANT_PREFIX+'5', detailed)]};
+  assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:['5']});
+  pack.centered.push(ref('7', ATLAS_PILOT_VARIANT_PREFIX+'7', detailed));
+  assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:[]});
+  pack.centered.push(ref('8', 'confirmed-screenshot', detailed));
+  assert.deepEqual(suggestServant(portrait, pack), {id:'8', candidates:['8']});
 });

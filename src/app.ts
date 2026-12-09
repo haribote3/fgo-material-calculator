@@ -2,11 +2,12 @@ import { emptyPlan, isSkillMaterial, materialOrder, type Plan } from './material
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
 import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, newServant, readWorkflow, saveWorkflow, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
-import { emptyLearning, faceIconReference, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
+import { emptyLearning, faceIconReference, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Reading } from './workflow-images.js';
 import { reviewInWorker, smallReading } from './review-work.js';
 import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import { materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
+import { loadAtlasFacePilot } from './atlas-face-pilot.js';
 import type { Screen } from './layout-core.js';
 import type { SkillLevel } from './skill-core.js';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -918,20 +919,40 @@ on('backupOut', 'click', () => downloadJson(plan, 'fgo-skill-plan.json'));
 on('backupPick', 'click', () => el('backupIn').click());
 on('servantRefsOut', 'click', () => downloadJson(savedServantReferences(recognitionLearning()), 'fgo-servant-references.json'));
 on('servantRefsPick', 'click', () => el('servantRefsIn').click());
-async function addServantReferences(incoming: ServantReferences) {
+async function addServantReferences(incoming: ServantReferences, epoch = reviewEpoch) {
   await backgroundReview;
+  if (epoch !== reviewEpoch) return;
   const next = mergeServantReferences(savedServantReferences(learning), incoming);
   const added = next.centered.length + next.legacy.length - learning.servants.length - learning.legacyServants.length;
   learning = {...learning, servants: next.centered, legacyServants: next.legacy};
-  const pack = await refreshVerifiedLearning();
-  for (const reading of allRows()) {
-    if (!appliedRows.has(reading)) suggestServantIdentity(reading, pack);
-  }
   save();
-  if (view === 'review') showReview();
+  servantRefreshPending = true;
+  void refreshLoadedServantNames();
   await saving;
-  setStatus('servantRefsStatus', `サーヴァントの参照を${added}件追加しました。`);
+  if (epoch !== reviewEpoch) return;
+  return added;
 }
+on('atlasFacePilot', 'click', async () => {
+  const button = el<HTMLButtonElement>('atlasFacePilot'), epoch = reviewEpoch;
+  button.disabled = true;
+  setStatus('servantRefsStatus', 'Atlas Academyの顔見本を準備中…');
+  try {
+    const {references, skipped} = await loadAtlasFacePilot(await loadDirectory(false), (done, total) => {
+      if (epoch === reviewEpoch) setStatus('servantRefsStatus', `顔見本を取得中 ${done} / ${total}`);
+    });
+    const added = await addServantReferences(references, epoch);
+    if (added === undefined) return;
+    setStatus('servantRefsStatus', [
+      `${references.centered.length}騎の顔見本を取得し、${added}件追加しました。`,
+      skipped ? `${skipped}騎の顔見本は取得できませんでした。` : '',
+      '見本はこのブラウザに保存し、未確定のサーヴァント名の候補に使います。',
+    ].filter(Boolean).join(' '));
+  } catch (error) {
+    if (epoch === reviewEpoch) setStatus('servantRefsStatus', errorText(error), true);
+  } finally {
+    button.disabled = false;
+  }
+});
 on('servantFacesPick', 'click', () => el('servantFacesIn').click());
 on('servantFacesIn', 'change', async () => {
   const input = el<HTMLInputElement>('servantFacesIn');
@@ -957,7 +978,9 @@ on('servantFacesIn', 'change', async () => {
     }
     if (!incoming.centered.length)
       throw new Error('図鑑番号と対応する正方形の画像が見つかりませんでした。');
-    await addServantReferences(incoming);
+    const added = await addServantReferences(incoming);
+    if (added === undefined) return;
+    setStatus('servantRefsStatus', `サーヴァントの参照を${added}件追加しました。`);
     if (skipped) el('servantRefsStatus').append(` ${skipped}枚は図鑑番号または画像を確認できませんでした。`);
   } catch (error) {
     setStatus('servantRefsStatus', `顔アイコンを追加できませんでした。${errorText(error)}`, true);
@@ -969,7 +992,8 @@ on('servantRefsIn', 'change', async () => {
   if (!file) return;
   try {
     if (file.size > 12 * 1024 * 1024) throw new Error('参照JSONは12 MiB以内です。');
-    await addServantReferences(validateServantReferences(JSON.parse(await file.text())));
+    const added = await addServantReferences(validateServantReferences(JSON.parse(await file.text())));
+    if (added !== undefined) setStatus('servantRefsStatus', `サーヴァントの参照を${added}件追加しました。`);
   } catch (error) {
     setStatus('servantRefsStatus', `参照JSONを取り込めませんでした。${errorText(error)}`, true);
   }

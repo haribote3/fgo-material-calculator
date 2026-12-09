@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.atlasacademy.io; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.atlasacademy.io https://static.atlasacademy.io; base-uri 'none'; form-action 'none'">
   <title>FGOスキル素材計算</title>
   <link rel="stylesheet" href="./app.css">
 </head>
@@ -80,6 +80,7 @@
         <input id="servantFacesIn" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
       </div>
       <p>Atlas Academyの顔アイコンは元のファイル名で追加できます。図鑑番号で指定する場合は「129.png」や「129-2.png」の形式を使います。</p>
+      <button id="atlasFacePilot" class="secondary" type="button">Atlas Academyの顔見本を取得（セイバー30騎・試験）</button>
       <p id="servantRefsStatus" class="status" role="status"></p>
     </details>
     <p><a href="./verification.html" target="_blank" rel="noopener">スキル・素材の読み取りをチェック</a></p>

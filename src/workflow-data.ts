@@ -10,6 +10,7 @@ export type NamedEntry = {
   name: string;
   classLabel?: string;
   atlasIds?: string[];
+  faceUrl?: string;
   type?: string;
   uses?: string[];
   background?: MaterialTier;
@@ -127,6 +128,7 @@ export class AtlasData {
       const entry: NamedEntry = { id, name: data.name };
       if (key === 'collectionNo') {
         entry.classLabel = classLabel(data.className) ?? previous?.classLabel;
+        entry.faceUrl = previous?.faceUrl ?? (typeof data.face === 'string' ? data.face : undefined);
         if (Number.isSafeInteger(data.id) && data.id > 0)
           entry.atlasIds = [...new Set([...(previous?.atlasIds ?? []), String(data.id)])];
       } else {
