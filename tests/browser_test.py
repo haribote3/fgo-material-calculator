@@ -1270,6 +1270,17 @@ try:
             const {readWorkflow}=await import('./workflow-data.js');
             return !(await readWorkflow()).plan.individuals.length;
         }""")
+        fallback_app.locator('a[data-view="review"]').click()
+        confirm_name=fallback_app.get_by_role('button',name='「弓 カタログの名前」で名前を確定')
+        fallback_app.locator('#reviewTabs button[data-kind="servant"]').click()
+        expect(confirm_name).to_be_visible()
+        fallback_app.locator('#reviewTabs button[data-kind="normal"]').click()
+        confirm_name.click()
+        expect(fallback_app.locator('#rowEditor')).to_be_hidden()
+        expect(confirm_name).to_have_count(0)
+        fallback_app.locator('#reviewTabs button[data-kind="servant"]').click()
+        expect(confirm_name).to_have_count(0)
+        expect(fallback_app.locator('#reviewTable .table-row-button').filter(has_text='弓 カタログの名前')).to_have_count(1)
         fallback_workflow.close()
         print('PASS Atlas matches calculate without selecting a name, even with the name API unavailable')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls

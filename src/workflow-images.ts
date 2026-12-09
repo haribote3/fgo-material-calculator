@@ -388,6 +388,19 @@ function fallbackSkillTemplates(screen: SkillScreen) {
     angularSkillGlyph(9, 2.1), angularSkillGlyph(10, 2.5)];
   return normalSkillFontExamples;
 }
+export function portraitForAtlas(row: Exclude<Reading, {screen: 'items'}>, portrait: PortraitFeatures) {
+  if (row.screen !== 'normal') return portrait;
+  const levels = row.readLevels ?? row.values;
+  if (levels.length !== slotCount.normal || levels.some(value => value !== 10)) return portrait;
+  const {rgb} = portrait.centered;
+  if (rgb.reduce((sum, value) => sum + value, 0) / rgb.length > 96) return portrait;
+
+  // The maxed-skill overlay dims the card. Restore color only for comparison to undimmed icons.
+  const brighten = (feature: Feature): Feature => ({...feature, rgb:feature.rgb.map(value => Math.min(255, Math.round(value * 2.4)))});
+  return {...portrait, iconRegions:(portrait.iconRegions ?? [portrait.centered]).map(brighten),
+    alignedRegions:portrait.alignedRegions?.map(brighten)};
+}
+
 export function suggestServantIdentity(row: Reading, pack: Learning, partialAtlas = false) {
   if (row.verified || row.nameVerified || row.screen === 'items' || !row.portrait) return;
   const known = confirmedReference(row, row.portrait.centered, pack.servants);
@@ -401,7 +414,7 @@ export function suggestServantIdentity(row: Reading, pack: Learning, partialAtla
     return;
   }
   const {id, candidates, suggestedCode, atlasAnchor, atlasNear, atlasClosest} =
-    suggestServant(row.portrait, savedServantReferences(pack), partialAtlas);
+    suggestServant(portraitForAtlas(row, row.portrait), savedServantReferences(pack), partialAtlas);
   row.code = id;
   row.suggestedCode = suggestedCode;
   row.atlasAnchor = atlasAnchor;
@@ -453,9 +466,8 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     }
   }
   else if (row.screen !== 'items' && row.portrait) {
-    suggestServantIdentity(row, pack, partialAtlas);
     if (!row.outline)
-      return;
+      return suggestServantIdentity(row, pack, partialAtlas);
     const mode = skillMode(row.screen);
     const learned = pack[mode].examples;
     const outline = row.outline;
@@ -472,6 +484,7 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     row.readLevels = row.values.map((value, i) =>
       row.readLevels?.[i] ?? value ?? (preferExchange ? alternate[i] : primary[i]) ?? null);
     row.values = row.readLevels.map(candidate => mode === 'normal' && candidate === 0 ? 1 : candidate);
+    suggestServantIdentity(row, pack, partialAtlas);
   }
 }
 

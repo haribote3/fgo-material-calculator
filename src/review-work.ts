@@ -1,4 +1,4 @@
-import { learnRow, mergeLearning, suggestReading, suggestServantIdentity, type Learning, type Reading } from './workflow-images.js';
+import { learnRow, mergeLearning, portraitForAtlas, suggestReading, suggestServantIdentity, type Learning, type Reading } from './workflow-images.js';
 import { ATLAS_PILOT_VARIANT_PREFIX, confirmsAlignedFace, rankAtlasFaces, type PortraitFeatures } from './servant-references.js';
 import { matchClassEmblem, type ClassEmblem } from './servant-class.js';
 import type { Reference } from './recognition-core.js';
@@ -60,11 +60,12 @@ function refineAtlasMatches(rows: Reading[], faces: Reference[], classes: Record
     }
     if (row.candidateIds?.length) continue;
     const {atlasNear: near, atlasClosest: closest} = row;
+    const portrait = portraitForAtlas(row, row.portrait);
     let id: string | undefined;
     if (near && classLabel && classes[near] === classLabel &&
-        confirmsClassMatch(row.portrait, near, facesByClass.get(classLabel) ?? [], faces)) id = near;
+        confirmsClassMatch(portrait, near, facesByClass.get(classLabel) ?? [], faces)) id = near;
     else if (closest && (!classLabel || classes[closest] === classLabel) &&
-        confirmsAlignedFace(row.portrait, facesById.get(closest) ?? [], faces)) id = closest;
+        confirmsAlignedFace(portrait, facesById.get(closest) ?? [], faces)) id = closest;
     if (!id) continue;
     row.suggestedCode = id;
     row.candidateIds = [id];

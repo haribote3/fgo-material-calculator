@@ -70,6 +70,19 @@ test('an exact OCR name can resolve close icon candidates without promoting a di
   assert.equal(combineMaterialNames(visual.candidates, {ids:['6001','6002'], exact:true}).id, '');
 });
 
+test('a long unique OCR fragment and a single agreeing icon confirm a partially read material name', () => {
+  const target = {id:'6533', name:'宵哭きの鉄杭'};
+  const match = materialNameMatches([target, {id:'6511', name:'愚者の鎖'}]);
+  const fragment = match('肖 さき の 鉄 杭', 62);
+  assert.deepEqual(fragment, {ids:['6533'],exact:false,matchingFragment:true});
+  assert.equal(combineMaterialNames(['6533'], fragment).id, '6533');
+  for (const icons of [[], ['6511'], ['6533','6511']])
+    assert.equal(combineMaterialNames(icons, fragment).id, '');
+  assert.deepEqual(match('肖 さき の 鉄 杭', 40).ids, []);
+  const ambiguous = materialNameMatches([target, {id:'6511', name:'泡沫きの鉄杭'}]);
+  assert.deepEqual(ambiguous('肖 さき の 鉄 杭', 62).ids, []);
+});
+
 test('tighter icon crops confirm only a single original candidate with two agreeing views', () => {
   const feature = value => ({hash:'0'.repeat(64), rgb:Array(192).fill(value)});
   const references = [

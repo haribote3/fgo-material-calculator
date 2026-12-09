@@ -690,7 +690,7 @@ function renderReview() {
     const uncertain = missingName || missingValue;
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' :
       batch.some(row => row.nameVerified) ? '名前確認済み' : batch.some(row => row.code) ? '読み取り済み' : '自動照合';
-    const row = batch.find(entry => entry.verified) ?? batch[0];
+    const row = batch.find(entry => entry.verified || entry.nameVerified) ?? batch[0];
     const candidate = row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0];
     const candidateName = !code && candidate ? names.get(candidate) : undefined;
     const label = code ? nameOf(code, items) : candidateName ? `${candidateName}（候補）` : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
@@ -699,20 +699,26 @@ function renderReview() {
     const identity = node('div', '', 'review-identity');
     const nameActions = node('div', '', 'review-name-actions');
     nameActions.append(name);
-    if (candidate && candidateName) {
+    const confirmId = !items && code ? code : candidate;
+    const confirmLabel = confirmId && (!items || !code) ? names.get(confirmId) : undefined;
+    if (confirmId && confirmLabel && !row.verified && !row.nameVerified) {
       const confirmName = button('名前を確定', () => {
-        if (recognizedCode(row) || excluded.has(row.key)) return;
-        row.code = candidate;
+        if (row.verified || row.nameVerified || excluded.has(row.key)) return;
+        const current = recognizedCode(row);
+        if (current && current !== confirmId) return;
+        appliedRows.delete(row);
+        row.code = confirmId;
+        row.suggestedCode = undefined;
         row.nameVerified = true;
         if (row.screen !== 'items') {
-          removedServants.delete(candidate);
-          prefetch([candidate]);
+          removedServants.delete(confirmId);
+          prefetch([confirmId]);
         }
         queueReviewEdit({...row, count:null, values:row.values.map(() => null)});
         renderReview();
         root.querySelector<HTMLButtonElement>('.review-confirm')?.focus();
       }, 'secondary review-confirm');
-      confirmName.setAttribute('aria-label', `「${candidateName}」で名前を確定`);
+      confirmName.setAttribute('aria-label', `「${confirmLabel}」で名前を確定`);
       nameActions.append(confirmName);
     }
     identity.append(nameActions);

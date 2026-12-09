@@ -89,7 +89,7 @@ test('two close but weak portrait matches are left unassigned without misleading
 });
 
 test('the same confirmed image and crop restore a locally recorded servant or material', () => {
-  const common = {sha:hash,key:`${hash}:1:2`,code:'',verified:false};
+  const common = {sha:hash,key:`${hash}:1:2`,code:'',verified:false,values:[]};
   const pack = emptyLearning();
   const picture = {...close,rgb:Array.from({length:192},(_,i)=>i)};
   pack.servants = [ref('1','competing',picture),ref('268',common.key,picture)];
@@ -135,6 +135,19 @@ test('the Atlas gallery allows unambiguous matches in calculations and preserves
   assert.deepEqual(suggestServant(portrait, pack), {id:'8', candidates:['8']});
 });
 
+test('normal maxed cards compensate for a dark overlay when comparing Atlas faces', () => {
+  const bright = {...close, rgb: Array.from({length:192}, (_, i) => 108 + (i % 24) * 5)};
+  const dim = {...bright, rgb: bright.rgb.map(value => Math.round(value / 2.4))};
+  const portrait = {centered:dim, legacy:dim, iconRegions:[dim], alignedRegions:[dim,dim]};
+  const face = ref('5', ATLAS_PILOT_VARIANT_PREFIX+'5', bright);
+  const pending = [{screen:'normal',values:[10,10,10]}, {screen:'normal',values:[10,10,9]},
+    {screen:'append',values:[10,10,10,10,10]}].map(row => ({...row, code:'', verified:false, portrait}));
+  const result = runReviewWork({learning:emptyLearning(), verified:emptyLearning(), edits:[], pending,
+    servantNamesOnly:true, atlasFaces:[face]});
+  assert.deepEqual(result.pending.map(row => row.suggestedCode), ['5', undefined, undefined]);
+  assert.deepEqual(result.pending[0].portrait.centered.rgb, dim.rgb);
+});
+
 test('a class mark needs two distinct confident servants before it can resolve a tied face match', () => {
   const detailed = base => ({...feature(0, base), rgb:Array.from({length:192}, (_, i) => base + (i % 24 < 12 ? 0 : 25))});
   const atlasFaces = [15, 78, 142, 152].map((value, i) => ref(String(i + 1), ATLAS_PILOT_VARIANT_PREFIX + i, detailed(value)));
@@ -143,7 +156,7 @@ test('a class mark needs two distinct confident servants before it can resolve a
     learning: emptyLearning(), verified: emptyLearning(), edits: [], servantNamesOnly: true, atlasFaces,
     atlasClasses: {'1':'剣','2':'剣','3':'剣','4':'弓'},
     pending:values.map(value => ({
-      screen:'normal', code:'', verified:false, portrait:{centered:detailed(value), legacy:detailed(value), classEmblem:emblem,
+      screen:'normal', code:'', verified:false, values:[], portrait:{centered:detailed(value), legacy:detailed(value), classEmblem:emblem,
         iconRegions:[detailed(value), detailed(value + 1), detailed(value)]},
     })),
   }).pending.at(-1);

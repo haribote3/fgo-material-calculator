@@ -4,6 +4,7 @@ import type {NamedEntry} from './workflow-data.js';
 
 const normalize = (name: string) => name.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}ー]/gu, '');
 const stoneName = /^([剣弓槍騎術殺狂])の([\p{L}])石$/u;
+type MaterialTextMatch = {ids: string[]; exact: boolean; matchingFragment?: boolean};
 
 function stoneColor(icon?: Feature) {
   if (!icon) return undefined;
@@ -39,8 +40,8 @@ function oneEdit(left: string, right: string) {
 
 export function materialNameMatches(entries: NamedEntry[]) {
   const searchable = entries.map(entry => ({id: entry.id, name: normalize(entry.name)}));
-  const noMatch = {ids: [] as string[], exact: false};
-  return (text: string, confidence: number, icon?: Feature) => {
+  const noMatch: MaterialTextMatch = {ids: [], exact: false};
+  return (text: string, confidence: number, icon?: Feature): MaterialTextMatch => {
     const query = normalize(text);
     if (Array.from(query).length < 2 || confidence < 45) return noMatch;
     const exact = searchable.filter(entry => entry.name === query);
@@ -58,7 +59,18 @@ export function materialNameMatches(entries: NamedEntry[]) {
     }
     if (confidence < 55 || Array.from(query).length < 4) return noMatch;
     const nearby = searchable.filter(entry => oneEdit(query, entry.name));
-    return nearby.length === 1 ? {ids: [nearby[0].id], exact: false} : noMatch;
+    if (nearby.length === 1) return {ids: [nearby[0].id], exact: false};
+    if (nearby.length > 1) return noMatch;
+
+    const letters = Array.from(query);
+    const matches = searchable.filter(({name}) => {
+      const length = Array.from(name).length;
+      if (Math.abs(length - letters.length) > 1) return false;
+      const minimum = Math.max(4, Math.ceil(Math.max(length, letters.length) * 2 / 3));
+      return minimum <= Math.min(length, letters.length) &&
+        (name.startsWith(letters.slice(0, minimum).join('')) || name.endsWith(letters.slice(-minimum).join('')));
+    });
+    return matches.length === 1 ? {ids: [matches[0].id], exact: false, matchingFragment: true} : noMatch;
   };
 }
 
@@ -67,11 +79,12 @@ export function materialNameCandidates(entries: NamedEntry[]) {
   return (...args: Parameters<typeof match>) => match(...args).ids;
 }
 
-export function combineMaterialNames(iconCandidates: readonly string[], reading: {ids: string[]; exact: boolean}) {
+export function combineMaterialNames(iconCandidates: readonly string[], reading: MaterialTextMatch) {
   const [textId] = reading.ids;
-  // An approximate text match may include a correction inferred from the icon color.
-  // Only a unique exact name can independently confirm a close icon candidate.
-  const id = reading.exact && reading.ids.length === 1 && iconCandidates.includes(textId) ? textId : '';
+  // A long, unique text fragment can corroborate a single icon candidate.
+  // Approximate edits and guesses based on icon colors stay as candidates.
+  const verifiedText = reading.exact || reading.matchingFragment && iconCandidates.length === 1;
+  const id = verifiedText && reading.ids.length === 1 && iconCandidates.includes(textId) ? textId : '';
   const candidates = [...new Set([...reading.ids, ...iconCandidates])].slice(0, 3);
   return {id, candidates};
 }
