@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {combineMaterialNames, materialNameCandidates, materialNameMatches, readMaterialName} from '../dist/material-name-ocr.js';
 import {matchMaterialIcon} from '../dist/atlas-material-icons.js';
-import {isSkillMaterial} from '../dist/material-core.js';
-import {atlasFaceCollectionNo, classifyFaceFilename} from '../dist/workflow-data.js';
+import {isInventoryReviewItem, isSkillMaterial} from '../dist/material-core.js';
+import {atlasFaceCollectionNo, classifyFaceFilename, servantClassRank} from '../dist/workflow-data.js';
 
 test('OCR finds material names by normalized text and abstains on weak or ambiguous matches', () => {
   const match = materialNameCandidates([
@@ -55,6 +55,28 @@ test('material scope follows Atlas usage and keeps pieces and monuments', () => 
   assert.ok(allows('セイバーモニュメント', 'tdLvUp', ['ascension']));
   assert.equal(allows('新星のトーチ', 'skillLvUp', []), false);
   assert.equal(allows('聖杯', 'tdLvUp', []), false);
+  for (const prefix of ['クイック', 'アーツ', 'バスター']) {
+    const opener = {type:'skillLvUp', uses:[], name:prefix+'・コード・オープナー'};
+    assert.equal(isInventoryReviewItem(opener), true);
+    assert.equal(isSkillMaterial(opener), false);
+  }
+});
+
+test('a poorly segmented short material name gets a single-word OCR pass', async () => {
+  const match = materialNameMatches([{id:'6516',name:'凶骨'}]);
+  const results = [{text:'凶 高',confidence:39},{text:'凶骨',confidence:78}];
+  const modes = [];
+  const worker = {recognize:async () => ({data:results.shift()}), setParameters:async options => modes.push(options.tessedit_pageseg_mode)};
+  const reading = await readMaterialName(worker, 'crop', match);
+  assert.deepEqual(reading, {ids:['6516'],exact:true});
+  assert.deepEqual(modes, ['8','7']);
+  assert.equal(combineMaterialNames(['6516'], reading).id, '6516');
+  assert.equal(combineMaterialNames(['6505'], reading).id, '');
+});
+
+test('goal class ranks put classes before unknown entries', () => {
+  assert.deepEqual([undefined,'月','騎','剣','裁','分','弓','盾'].sort((a,b) => servantClassRank(a)-servantClassRank(b)),
+    ['剣','弓','騎','裁','月','分','盾',undefined]);
 });
 
 test('an exact OCR name can resolve close icon candidates without promoting a disagreement', () => {

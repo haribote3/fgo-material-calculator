@@ -18,6 +18,9 @@ export function isSkillMaterial(entry: {name: string; type?: string; uses?: stri
   if (entry.type === 'tdLvUp' && /(?:ピース|モニュメント)$/.test(entry.name.trim())) return true;
   return entry.uses ? entry.uses.includes('skill') || entry.uses.includes('appendSkill') : entry.type === 'skillLvUp';
 }
+export function isInventoryReviewItem(entry: {name: string; type?: string; uses?: string[]}) {
+  return isSkillMaterial(entry) || (entry.type === 'skillLvUp' && /コード・オープナー$/.test(entry.name.trim()));
+}
 export type Resource={id:string;name:string;type:string;amount:number;background?:MaterialTier;uses?:string[]};
 export type Step={qp:number;items:Resource[]};
 export type Servant={collectionNo:string;atlasId:string;name:string;normal:Record<string,Step>;append:Record<string,Step>;appendUnlock:Record<string,Resource[]>;coinId:string|null};

@@ -596,6 +596,7 @@ try:
         normal['9']['items'].extend({'item':entry,'amount':1} for entry in [gold,silver,piece,monument,unrelated])
         append={str(level):{'qp':200,'items':[]} for level in range(1,10)}
         early_servants=[{'id':i,'collectionNo':i,'name':f'テスト{i}','type':'normal'} for i in range(1,141)]
+        early_servants[136]['className']='archer'
         routes={
             '/export/JP/basic_servant.json':early_servants+[{'id':100100,'collectionNo':268,'name':'検証サーヴァント','className':'saber','type':'normal'}],
             '/export/JP/nice_item.json':[material,coin,silver,gold,piece,monument,unrelated],
@@ -678,6 +679,7 @@ try:
         expect(app.locator('#servantRefsStatus')).to_contain_text('1件追加')
         app.locator('#closeSettings').click()
         expect(app.locator('#reviewTable tbody button').first).to_have_text('剣 検証サーヴァント（候補）')
+        expect(app.get_by_role('button',name='「剣 検証サーヴァント」で名前を確定').first).to_be_visible()
         app.locator('#quickCalculate').click()
         expect(app.locator('#rowEditor')).to_be_visible()
         expect(app.locator('#editStatus')).to_contain_text('確認後に計算が始まります')
@@ -1122,10 +1124,14 @@ try:
         isolated.get_by_role('button',name='この内容で確定').click()
         expect(duplicate_servant.locator('.read-levels')).to_have_text('101010')
         isolated.locator('a[data-view="goals"]').click()
+        isolated.locator('#addServant').click()
+        isolated.get_by_label('サーヴァント',exact=True).fill('268')
+        isolated.get_by_role('button',name='この内容で確定').click()
+        expect(isolated.locator('#goalServant option')).to_have_text(['剣 検証サーヴァント','弓 テスト137'])
         isolated.locator('#goalServant').select_option('137')
         expect(isolated.get_by_label('通常スキル 3 現在')).to_have_value('10')
         isolated.locator('#calculate').click()
-        expect(isolated.locator('#resultData li').filter(has_text='テスト137')).to_have_text('テスト137 · 0 QP')
+        expect(isolated.locator('#resultData li').filter(has_text='テスト137')).to_have_text('弓 テスト137 · 0 QP')
         isolated.locator('a[data-view="review"]').click()
         print('PASS 14 screenshots in one batch and maximum duplicate skill levels in review and calculation')
         with isolated.expect_file_chooser() as append_image:
@@ -1133,10 +1139,9 @@ try:
         append_image.value.set_files({'name':'append-name.png','mimeType':'image/png','buffer':base64.b64decode(locked_grid)})
         expect(isolated.locator('#reviewStatus')).to_contain_text('1枚を追加')
         isolated.locator('#reviewTabs button[data-kind="append"]').click()
-        append_name=isolated.get_by_role('button',name='「テスト139」で名前を確定')
-        append_name.click()
-        expect(isolated.locator('#rowEditor')).to_be_hidden()
-        expect(append_name).to_have_count(0)
+        append_row=isolated.locator('#reviewTable tbody tr').filter(has_text='テスト139')
+        expect(append_row.locator('.table-row-button')).to_have_text('テスト139')
+        expect(append_row.locator('.review-confirm')).to_have_count(0)
         mixed_items=isolated.evaluate("""async encoded => {
             const image = new Image();
             image.src = 'data:image/png;base64,' + encoded;
@@ -1248,10 +1253,16 @@ try:
             ctx.fillStyle='#02a148';
             ctx.fillRect(185,119,110,116);
             const screenshot=canvas.toDataURL().split(',')[1];
+            ctx.fillStyle='#ae2b84';
+            ctx.fillRect(185,119,110,116);
+            const openerShot=canvas.toDataURL().split(',')[1];
             canvas.width=canvas.height=128;
             ctx.fillStyle='#02a148';
             ctx.fillRect(0,0,128,128);
-            return [screenshot,canvas.toDataURL().split(',')[1]];
+            const skillIcon=canvas.toDataURL().split(',')[1];
+            ctx.fillStyle='#ae2b84';
+            ctx.fillRect(0,0,128,128);
+            return [screenshot,skillIcon,openerShot,canvas.toDataURL().split(',')[1]];
         }""",widescreen)
         material['icon']=asset_host+'/JP/Items/701.png'
         atlas_faces[material['icon']]=base64.b64decode(sample_inventory[1])
@@ -1264,7 +1275,10 @@ try:
         sparse_items=[{**material,'id':8100+i,'icon':f'{asset_host}/JP/Items/{8100+i}.png'} for i in range(19)]
         for entry in sparse_items:
             atlas_faces[entry['icon']]=png(size=64) if entry['id'] in {8105,8113} else None
-        routes['/export/JP/nice_item.json']=[*sparse_items,*routes['/export/JP/nice_item.json']]
+        opener={'id':5000,'name':'クイック・コード・オープナー','type':'skillLvUp','uses':[],
+                'background':'gold','icon':asset_host+'/JP/Items/5000.png'}
+        atlas_faces[opener['icon']]=base64.b64decode(sample_inventory[3])
+        routes['/export/JP/nice_item.json']=[*sparse_items,*routes['/export/JP/nice_item.json'],opener]
         fallback_workflow=b.new_context(viewport={'width':1200,'height':900})
         fallback_workflow.route('**/*',app_route)
         fallback_workflow.add_init_script('AbortSignal.any = undefined; AbortSignal.timeout = undefined; Worker = undefined;')
@@ -1307,21 +1321,25 @@ try:
         fallback_app.locator('a[data-view="review"]').click()
         confirm_name=fallback_app.get_by_role('button',name='「弓 カタログの名前」で名前を確定')
         fallback_app.locator('#reviewTabs button[data-kind="servant"]').click()
-        expect(confirm_name).to_be_visible()
-        fallback_app.locator('#reviewTabs button[data-kind="normal"]').click()
-        confirm_name.click()
-        expect(fallback_app.locator('#rowEditor')).to_be_hidden()
         expect(confirm_name).to_have_count(0)
-        fallback_app.locator('#reviewTabs button[data-kind="servant"]').click()
+        fallback_app.locator('#reviewTabs button[data-kind="normal"]').click()
         expect(confirm_name).to_have_count(0)
         expect(fallback_app.locator('#reviewTable .table-row-button').filter(has_text='弓 カタログの名前')).to_have_count(1)
         fallback_app.locator('#reviewTabs button[data-kind="items"]').click()
         confirm_material=fallback_app.get_by_role('button',name='「架空の素材」で名前を確定')
-        confirm_material.click()
-        expect(fallback_app.locator('#rowEditor')).to_be_hidden()
         expect(confirm_material).to_have_count(0)
-        expect(item_rows.last).to_contain_text('名前確認済み')
+        expect(item_rows.last).to_contain_text('自動照合')
         expect(item_rows.last.locator('td').nth(1)).to_have_text('98')
+        with fallback_app.expect_file_chooser() as opener_image:
+            fallback_app.locator('#moreScreenshots').click()
+        opener_image.value.set_files({'name':'opener.png','mimeType':'image/png','buffer':base64.b64decode(sample_inventory[2])})
+        opener_row=item_rows.filter(has_text=opener['name'])
+        expect(opener_row).to_contain_text('自動照合')
+        expect(opener_row.locator('td').nth(1)).to_have_text('98')
+        expect(opener_row.locator('.review-confirm')).to_have_count(0)
+        fallback_app.locator('#quickCalculate').click()
+        expect(fallback_app.locator('#resultData li')).to_contain_text('弓 カタログの名前')
+        expect(fallback_app.locator('#resultData')).not_to_contain_text(opener['name'])
         fallback_workflow.close()
         print('PASS Atlas matches calculate without selecting a name, even with the name API unavailable')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls

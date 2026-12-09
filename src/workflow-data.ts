@@ -27,6 +27,11 @@ export function classLabel(value: unknown) {
 export function servantLabel(entry: NamedEntry) {
   return entry.classLabel ? `${entry.classLabel} ${entry.name}` : entry.name;
 }
+const servantClassOrder = [...'剣弓槍騎術殺狂裁讐月分降詐獣盾'];
+export function servantClassRank(label?: string) {
+  const rank = label ? servantClassOrder.indexOf(label) : -1;
+  return rank < 0 ? servantClassOrder.length : rank;
+}
 export function classifyFaceFilename(filename: string) {
   const stem = filename.replace(/\.(?:png|jpe?g|webp)$/i, '');
   if (stem === filename) return {};

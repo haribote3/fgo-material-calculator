@@ -1,7 +1,7 @@
-import { emptyPlan, isSkillMaterial, materialOrder, type Individual, type Plan } from './material-core.js';
+import { emptyPlan, isInventoryReviewItem, isSkillMaterial, materialOrder, type Individual, type Plan } from './material-core.js';
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
-import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, highestSkillLevels, newServant, readWorkflow, saveWorkflow, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
+import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, highestSkillLevels, newServant, readWorkflow, saveWorkflow, servantClassRank, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
 import { emptyLearning, faceIconReference, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Reading } from './workflow-images.js';
 import { reviewInWorker, smallReading } from './review-work.js';
 import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
@@ -62,6 +62,7 @@ const atlas = new AtlasData();
 const people = new Map<string, string>(), materials = new Map<string, string>();
 const itemDirectory = new Map<string, NamedEntry>();
 const peopleLabels = new Map<string, string>();
+const peopleClasses = new Map<string, string>();
 const captures = new Map<string, Capture>();
 const excluded = new Set<string>();
 const removedServants = new Set<string>();
@@ -100,7 +101,10 @@ async function loadDirectory(items: boolean) {
   for (const entry of list) {
     names.set(entry.id, entry.name);
     if (items) itemDirectory.set(entry.id, entry);
-    else peopleLabels.set(entry.id, servantLabel(entry));
+    else {
+      if (entry.classLabel) peopleClasses.set(entry.id, entry.classLabel);
+      peopleLabels.set(entry.id, servantLabel({...entry, classLabel:entry.classLabel ?? atlasClasses[entry.id]}));
+    }
   }
   return list;
 }
@@ -261,9 +265,8 @@ async function loadAtlasFaces() {
         atlasPeople = directory;
         atlasClasses = Object.fromEntries(directory.flatMap(entry => entry.classLabel ? [[entry.id, entry.classLabel]] : []));
         for (const entry of directory) {
-          if (people.has(entry.id)) continue;
-          people.set(entry.id, entry.name);
-          peopleLabels.set(entry.id, servantLabel(entry));
+          if (!people.has(entry.id)) people.set(entry.id, entry.name);
+          if (!peopleClasses.has(entry.id)) peopleLabels.set(entry.id, servantLabel(entry));
         }
         if (view === 'review') renderReview();
       }
@@ -483,7 +486,7 @@ const ignoredItems = new WeakSet<Reading>();
 type ItemReading = Extract<Reading, {screen: 'items'}>;
 function acceptedMaterial(row: ItemReading) {
   const item = itemDirectory.get(recognizedCode(row));
-  return item ? isSkillMaterial(item) : !ignoredItems.has(row);
+  return item ? isInventoryReviewItem(item) : !ignoredItems.has(row);
 }
 function materialRowOrder(row: Reading) {
   if (row.screen !== 'items') return 0;
@@ -505,9 +508,9 @@ async function readItemNames() {
     status('素材名の読み取りを準備中…');
     const directory = loadDirectory(true);
     const iconCandidates = new Map<ItemReading, string[]>();
-    const skillIds = (ids: string[]) => ids.filter(id => isSkillMaterial(itemDirectory.get(id)!));
+    const reviewIds = (ids: string[]) => ids.filter(id => isInventoryReviewItem(itemDirectory.get(id)!));
     const markName = (row: ItemReading, id: string) => {
-      if (isSkillMaterial(itemDirectory.get(id)!)) row.suggestedCode = id;
+      if (isInventoryReviewItem(itemDirectory.get(id)!)) row.suggestedCode = id;
       else ignoredItems.add(row);
     };
     const scanText = async (rows: ItemReading[], entries: NamedEntry[]) => {
@@ -517,14 +520,15 @@ async function readItemNames() {
       for (const [i, row] of rows.entries()) {
         if (row.verified || recognizedCode(row)) continue;
         status(`素材名を読み取り中 ${i + 1} / ${rows.length}`);
-        const text = await readMaterialName(worker, row.namePreview!, matchText, row.icon);
+        const visual = iconCandidates.get(row) ?? [];
+        const shortIconCandidate = visual.some(id => Array.from(itemDirectory.get(id)?.name.trim() ?? '').length === 2);
+        const text = await readMaterialName(worker, row.namePreview!, matchText, row.icon, shortIconCandidate);
         namesChecked.add(row);
         if (!row.verified && !recognizedCode(row)) {
-          const visual = iconCandidates.get(row) ?? [];
           const {id, candidates} = combineMaterialNames(visual, text);
-          row.materialCandidateIds = skillIds(candidates);
+          row.materialCandidateIds = reviewIds(candidates);
           if (id) markName(row, id);
-          else if (text.exact && text.ids.length && !skillIds(text.ids).length && !skillIds(visual).length)
+          else if (text.exact && text.ids.length && !reviewIds(text.ids).length && !reviewIds(visual).length)
             ignoredItems.add(row);
         }
         if (view === 'review' && reviewKind === 'items' && (i === 0 || (i + 1) % 4 === 0)) renderReview();
@@ -544,7 +548,7 @@ async function readItemNames() {
         if (id) markName(row, id);
         else if (candidates.length) {
           iconCandidates.set(row, candidates);
-          row.materialCandidateIds = skillIds(candidates);
+          row.materialCandidateIds = reviewIds(candidates);
         }
       }
       if (view === 'review' && reviewKind === 'items') renderReview();
@@ -613,7 +617,7 @@ function directoryPicker(items: boolean, initialCode = '') {
           if (!items && atlasPeople.length) return atlasPeople;
           throw error;
         });
-        if (items) list = list.filter(isSkillMaterial).sort((a, b) => materialOrder(a.background) - materialOrder(b.background));
+        if (items) list = list.filter(isInventoryReviewItem).sort((a, b) => materialOrder(a.background) - materialOrder(b.background));
         if (!input.isConnected) return;
         if (selectedCode) {
           input.value = names.get(selectedCode) ?? input.value;
@@ -632,7 +636,7 @@ function directoryPicker(items: boolean, initialCode = '') {
       const matches = list.filter(entry => normalize(entry.name) === raw || normalize(servantLabel(entry)) === raw);
       const code = selectedCode || (!items && raw.match(/^\d+(?=\s|$)/)?.[0]) || (matches.length === 1 ? matches[0].id : '');
       const item = items ? itemDirectory.get(code) : undefined;
-      if (!isId(code) || items && (!item || !isSkillMaterial(item))) {
+      if (!isId(code) || items && (!item || !isInventoryReviewItem(item))) {
         throw new Error(items ? '素材名を検索して候補を選んでください。' : '名前を検索して候補を選ぶか、図鑑番号を入力してください。');
       }
       return code;
@@ -698,25 +702,23 @@ function renderReview() {
     const identity = node('div', '', 'review-identity');
     const nameActions = node('div', '', 'review-name-actions');
     nameActions.append(name);
-    const confirmId = code || candidate;
-    const confirmLabel = confirmId ? names.get(confirmId) : undefined;
-    if (confirmId && confirmLabel && !row.verified && !row.nameVerified) {
+    if (candidate && candidateName && !row.verified && !row.nameVerified) {
       const confirmName = button('名前を確定', () => {
         if (row.verified || row.nameVerified || excluded.has(row.key)) return;
-        if ((recognizedCode(row) || firstNameCandidate(row)) !== confirmId) return;
+        if (recognizedCode(row) || firstNameCandidate(row) !== candidate) return;
         appliedRows.delete(row);
-        row.code = confirmId;
+        row.code = candidate;
         row.suggestedCode = undefined;
         row.nameVerified = true;
         if (row.screen !== 'items') {
-          removedServants.delete(confirmId);
-          prefetch([confirmId]);
+          removedServants.delete(candidate);
+          prefetch([candidate]);
         }
         queueReviewEdit({...row, count:null, values:row.values.map(() => null)});
         renderReview();
         root.querySelector<HTMLButtonElement>('.review-confirm')?.focus();
       }, 'secondary review-confirm');
-      confirmName.setAttribute('aria-label', `「${confirmLabel}」で名前を確定`);
+      confirmName.setAttribute('aria-label', `「${candidateName}」で名前を確定`);
       nameActions.append(confirmName);
     }
     identity.append(nameActions);
@@ -855,7 +857,9 @@ function saveGoalPerson(person: Individual) {
 function renderGoals() {
   syncScope();
   const {snapshot} = applyScreenshots(false);
-  const people = snapshot.individuals;
+  const classRank = (code: string) => servantClassRank(peopleClasses.get(code) ?? atlasClasses[code]);
+  const people = snapshot.individuals.sort((a, b) => classRank(a.collectionNo) - classRank(b.collectionNo) ||
+    Number(a.collectionNo) - Number(b.collectionNo));
   const list = el<HTMLSelectElement>('goalServant');
   if (!people.some(p => p.collectionNo === selected))
     selected = people[0]?.collectionNo ?? '';
@@ -930,7 +934,12 @@ function addPerson() {
 }
 function applyScreenshots(saveReadings = true) {
   const confirmedPlan = saveReadings ? plan : structuredClone(plan);
-  const eligible = allRows().filter(row => row.screen === 'items' ? acceptedMaterial(row) : !removedServants.has(recognizedCode(row)));
+  const eligible = allRows().filter(row => {
+    const code = recognizedCode(row);
+    if (row.screen !== 'items') return !removedServants.has(code);
+    const item = itemDirectory.get(code);
+    return item ? isSkillMaterial(item) : !ignoredItems.has(row);
+  });
   const rows = eligible.filter(r => r.code);
   const pendingGroups = new Set(rows.filter(r => !appliedRows.has(r)).map(r => `${r.screen === 'items' ? 'items' : modeOf(r)}:${r.code}`));
   const readings = rows.flatMap(r => r.screen !== 'items' && pendingGroups.has(`${modeOf(r)}:${r.code}`)

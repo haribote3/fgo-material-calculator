@@ -465,6 +465,16 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
         row.glyphs = retry.glyphs;
       }
     }
+    if (row.countCandidate === undefined && passes.length >= 3) {
+      const {glyphs, result:{candidate}} = passes[0];
+      // A stable reading can prefill the editor even when a similar digit prevents automatic use.
+      const agrees = candidate !== null && passes.every(({result}) => result.candidate === candidate &&
+        result.matches.every(match => !match.shapeMismatch && match.score <= .24 && match.gap >= .01));
+      if (agrees) {
+        row.countCandidate = candidate!;
+        row.glyphs = glyphs;
+      }
+    }
   }
   else if (row.screen !== 'items' && row.portrait) {
     if (!row.outline)

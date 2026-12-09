@@ -5,6 +5,8 @@ import type {NamedEntry} from './workflow-data.js';
 const normalize = (name: string) => name.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}ー]/gu, '');
 const stoneName = /^([剣弓槍騎術殺狂])の([\p{L}])石$/u;
 type MaterialTextMatch = {ids: string[]; exact: boolean; matchingFragment?: boolean};
+const singleLine = '7' as Tesseract.PSM;
+const singleWord = '8' as Tesseract.PSM;
 
 function stoneColor(icon?: Feature) {
   if (!icon) return undefined;
@@ -90,11 +92,24 @@ export function combineMaterialNames(iconCandidates: readonly string[], reading:
 }
 
 export async function readMaterialName(worker: Awaited<ReturnType<typeof startMaterialNameOcr>>, preview: string,
-  match: ReturnType<typeof materialNameMatches>, icon?: Feature) {
+  match: ReturnType<typeof materialNameMatches>, icon?: Feature, shortIconCandidate = false) {
   const {data} = await worker.recognize(preview);
   const result = match(data.text, data.confidence, icon);
-  if (result.ids.length || data.confidence < 45) return result;
-  const unreadClass = normalize(data.text).match(/^.の([輝魔秘])石$/u);
+  if (result.ids.length) return result;
+  const query = normalize(data.text);
+  if (shortIconCandidate || (query && Array.from(query).length <= 3)) {
+    await worker.setParameters({tessedit_pageseg_mode:singleWord});
+    try {
+      const {data: retry} = await worker.recognize(preview);
+      const text = normalize(retry.text);
+      const second = match(retry.text, retry.confidence, icon);
+      if (Array.from(text).length === 2 && second.exact && second.ids.length === 1) return second;
+    } finally {
+      await worker.setParameters({tessedit_pageseg_mode:singleLine});
+    }
+  }
+  if (data.confidence < 45) return result;
+  const unreadClass = query.match(/^.の([輝魔秘])石$/u);
   if (!unreadClass || unreadClass[1] !== stoneColor(icon)) return result;
 
   // The first pass and icon already agree on the type. Read only the class alphabet on a retry.

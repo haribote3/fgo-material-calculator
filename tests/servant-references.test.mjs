@@ -160,7 +160,9 @@ test('a class mark needs two distinct confident servants before it can resolve a
         iconRegions:[detailed(value), detailed(value + 1), detailed(value)]},
     })),
   }).pending.at(-1);
-  assert.equal(run([15, 15, 146]).suggestedCode, undefined);
+  const withoutClass = run([15, 15, 146]);
+  assert.equal(withoutClass.suggestedCode, undefined);
+  assert.equal(withoutClass.candidateIds?.[0], '3');
   assert.equal(run([15, 78, 146]).suggestedCode, '3');
   assert.equal(run([15, 78, 148]).suggestedCode, undefined);
 });

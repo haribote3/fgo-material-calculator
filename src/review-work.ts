@@ -53,22 +53,36 @@ function refineAtlasMatches(rows: Reading[], faces: Reference[], classes: Record
   for (const row of rows) {
     if (row.screen === 'items' || row.verified || row.code || row.atlasAnchor || !row.portrait?.classEmblem) continue;
     const classLabel = matchClassEmblem(row.portrait.classEmblem, emblems.get(row.screen) ?? []);
-    if (row.suggestedCode) {
-      if (classLabel && classes[row.suggestedCode] && classes[row.suggestedCode] !== classLabel)
-        row.suggestedCode = undefined;
-      continue;
-    }
-    if (row.candidateIds?.length) continue;
-    const {atlasNear: near, atlasClosest: closest} = row;
+    const suggested = row.suggestedCode;
+    if (suggested && (!classLabel || !classes[suggested] || classes[suggested] === classLabel)) continue;
+    row.suggestedCode = undefined;
     const portrait = portraitForAtlas(row, row.portrait);
-    let id: string | undefined;
-    if (near && classLabel && classes[near] === classLabel &&
-        confirmsClassMatch(portrait, near, facesByClass.get(classLabel) ?? [], faces)) id = near;
-    else if (closest && (!classLabel || classes[closest] === classLabel) &&
-        confirmsAlignedFace(portrait, facesById.get(closest) ?? [], faces)) id = closest;
-    if (!id) continue;
-    row.suggestedCode = id;
-    row.candidateIds = [id];
+    const classFaces = classLabel ? facesByClass.get(classLabel) ?? [] : [];
+    const existing = row.candidateIds ?? [];
+    if (!suggested && !existing.length) {
+      const {atlasNear: near, atlasClosest: closest} = row;
+      let id: string | undefined;
+      if (near && classLabel && classes[near] === classLabel && confirmsClassMatch(portrait, near, classFaces, faces)) id = near;
+      else if (closest && (!classLabel || classes[closest] === classLabel) &&
+          confirmsAlignedFace(portrait, facesById.get(closest) ?? [], faces)) id = closest;
+      if (id) {
+        row.suggestedCode = id;
+        row.candidateIds = [id];
+        continue;
+      }
+    }
+
+    // A class match can order plausible face candidates. It does not confirm a name on its own.
+    if (classFaces.length) {
+      const ranking = rankAtlasFaces(portrait, classFaces);
+      const choices = ranking.filter(face => face.distance <= .19 && face.distance - ranking[0].distance <= .035);
+      const sameClass = existing.filter(id => classes[id] === classLabel);
+      row.candidateIds = [...new Set([...sameClass, ...choices.map(face => face.id), ...existing])].slice(0, 3);
+    } else if (!existing.length) {
+      const ranking = rankAtlasFaces(portrait, faces);
+      row.candidateIds = ranking.filter(face => face.distance <= .21 && face.distance - ranking[0].distance <= .025)
+        .map(face => face.id);
+    }
   }
 }
 

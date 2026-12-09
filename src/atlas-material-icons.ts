@@ -1,4 +1,4 @@
-import { isSkillMaterial } from './material-core.js';
+import { isInventoryReviewItem } from './material-core.js';
 import { feature32, featureDistances, type Feature } from './recognition-core.js';
 import type { NamedEntry } from './workflow-data.js';
 
@@ -50,7 +50,7 @@ async function fetchIcon(url: string) {
 
 export async function loadMaterialIcons(entries: NamedEntry[]) {
   // Other commonly visible inventory items help reject false matches to skill materials.
-  const icons = entries.filter(entry => entry.icon && (isSkillMaterial(entry) || inventoryTypes.has(entry.type ?? '')));
+  const icons = entries.filter(entry => entry.icon && (isInventoryReviewItem(entry) || inventoryTypes.has(entry.type ?? '')));
   const references: MaterialIcon[] = [];
   let unavailableBatches = 0;
   for (let offset = 0; offset < icons.length; offset += 8) {

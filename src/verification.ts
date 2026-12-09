@@ -680,7 +680,8 @@ async function readMaterialNames() {
         const [row] = pending.splice(Math.max(0, firstVisible), 1);
         if (!row.suggestedCode && row.namePreview) {
           worker ??= await startMaterialNameOcr();
-          const text = await readMaterialName(worker, row.namePreview, matchName, row.icon);
+          const shortIconCandidate = row.materialCandidateIds?.some(id => Array.from(materialNames.get(id) ?? '').length === 2);
+          const text = await readMaterialName(worker, row.namePreview, matchName, row.icon, shortIconCandidate);
           const {id, candidates} = combineMaterialNames(row.materialCandidateIds ?? [], text);
           row.suggestedCode = id || undefined;
           row.materialCandidateIds = candidates;
