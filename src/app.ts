@@ -734,23 +734,34 @@ function readingThumbnails(row: Reading) {
   return strip;
 }
 
+function pendingSkillCandidates(rows: Reading[], levels: (number | null)[]) {
+  return levels.map((level, slot) => {
+    const candidates = [...new Set(rows.flatMap(row => row.screen === 'items' ? [] : row.levelCandidates?.[slot] ?? []))];
+    return candidates.some(value => level === null || value > level) ? candidates.sort((a, b) => a - b) : [];
+  });
+}
+
 function reviewEntries(kind: ReviewKind, rows: Reading[]) {
   const items = kind === 'items', stats = kind === 'normal' || kind === 'append';
   const names = items ? materials : peopleLabels;
   return groupRows(displayKind(kind, rows)).map(batch => {
     const code = recognizedCode(batch[0]);
-    const data = items ? stockCount(batch) : stats ? highestSkillLevels(batch, kind) : null;
     const missingName = !names.has(code);
-    const missingValue = items ? data === null : Array.isArray(data) ? data.includes(null) :
-      skillModes.some(mode => {
-        const matching = batch.filter(row => modeOf(row) === mode);
-        return matching.length > 0 && highestSkillLevels(matching, mode).includes(null);
-      });
+    const modes = items ? [] : (stats ? [kind] : skillModes).flatMap(mode => {
+      const matching = batch.filter(row => modeOf(row) === mode);
+      if (!matching.length) return [];
+      const levels = highestSkillLevels(matching, mode);
+      return [{levels, candidates: pendingSkillCandidates(matching, levels)}];
+    });
+    const data = items ? stockCount(batch) : stats ? modes[0].levels : null;
+    const pendingLevels = modes.some(mode => mode.candidates.some(candidates => candidates.length));
+    const missingValue = items ? data === null : pendingLevels || modes.some(mode => mode.levels.includes(null));
     const row = batch.find(entry => entry.verified || entry.nameVerified) ?? batch[0];
     const candidate = firstNameCandidate(row);
     const candidateName = !code && candidate ? names.get(candidate) : undefined;
     const priority = missingName ? Number(!!candidateName) : missingValue ? 2 : 3;
-    return {batch, code, data, row, candidate, candidateName, missingName, missingValue, priority,
+    return {batch, code, data, row, candidate, candidateName, missingName, missingValue, priority, pendingLevels,
+      levelCandidates: stats ? modes[0].candidates : undefined,
       order: items && (!missingName || candidateName) ? materialRowOrder(row) : 0,
       issues: batch.flatMap(({key}) => [
         ...(missingName ? [`${key}:name`] : []),
@@ -821,12 +832,16 @@ function renderReview() {
   if (updates.textContent !== updateText) updates.textContent = updateText;
   const filterPending = el<HTMLInputElement>('reviewOnlyPending').checked;
   const rendered = (filterPending ? pending : reviewed).map(entry => {
-    const {batch, code, data, row, candidate, candidateName, missingName, missingValue, added} = entry;
+    const {batch, code, data, row, candidate, candidateName, missingName, missingValue, added, pendingLevels, levelCandidates} = entry;
     const uncertain = !!entry.issues.length;
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' :
       batch.some(row => row.nameVerified) ? '名前確認済み' : batch.some(row => row.code) ? '読み取り済み' : '自動照合';
     const label = code ? nameOf(code, items) : candidateName ? `${candidateName}（候補）` : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
-    const edit = () => showEditor(batch, undefined, row);
+    const edit = () => {
+      const pendingRow = pendingLevels && batch.find(reading => reading.screen !== 'items' &&
+        reading.levelCandidates?.some((values, i) => values?.length && (!levelCandidates || levelCandidates[i]?.length)));
+      showEditor(batch, undefined, pendingRow || row);
+    };
     const name = button(label, edit, 'table-row-button');
     name.setAttribute('aria-label', `${label} ${row.source} ${row.row + 1}行 ${row.column + 1}列`);
     const identity = node('div', '', 'review-identity');
@@ -863,21 +878,25 @@ function renderReview() {
         row.screen === 'items' && row.countCandidate !== undefined ? [row.countCandidate] : []));
       if (candidates.size === 1) value = `${fmt([...candidates][0])}（候補）`;
     }
+    const cells = Array.isArray(data) ? data.map((level, slot) => levelCandidates?.[slot]?.length ?
+      levelCandidates[slot].join('/') : levelText(level)) : [];
     if (stats && Array.isArray(data)) {
       const wrap = node('span', '', 'read-levels');
       for (const [i, value] of data.entries()) {
-        const cell = node('span', levelText(value));
-        cell.setAttribute('aria-label', `${i + 1}枠目 ${value === null ? '未読' : value === 0 ? '未開放' : `Lv.${value}`}`);
+        const options = levelCandidates?.[i];
+        const cell = node('span', cells[i]);
+        const spoken = options?.length ? `候補 ${options.join(' または ')}` : value === null ? '未読' : value === 0 ? '未開放' : `Lv.${value}`;
+        cell.setAttribute('aria-label', `${i + 1}枠目 ${spoken}`);
         wrap.append(cell);
       }
       value = wrap;
     }
-    const cells = Array.isArray(data) ? data.map(levelText) : [];
     const state = node('div');
     state.append(node('span', status, `flag${uncertain ? ' review' : ''}`));
     if (added) state.append(node('span', '追加', 'review-added'));
     if (uncertain) {
-      const unread = items ? batch.some(row => row.count !== null) ? '所持数が不一致' : '所持数未読' : 'レベル未読';
+      const unread = items ? batch.some(row => row.count !== null) ? '所持数が不一致' : '所持数未読' :
+        pendingLevels ? 'レベルの候補あり' : 'レベル未読';
       const reasons = [missingName ? '名前未確定' : '', missingValue ? unread : ''];
       state.append(node('small', reasons.filter(Boolean).join('・'), 'review-missing'));
     }
@@ -946,7 +965,14 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
     number.step = '1';
     number.inputMode = 'numeric';
     number.value = String(active.count ?? (active.screen === 'items' ? active.countCandidate : undefined) ?? '');
-    const skillFields = active.values.map(value => levelSelect(value, active.screen !== 'items' && modeOf(active) === 'append', true));
+    const skillFields = active.values.map((value, slot) => {
+      const select = levelSelect(value, active.screen !== 'items' && modeOf(active) === 'append', true);
+      const candidates = active.screen === 'items' ? undefined : active.levelCandidates?.[slot];
+      if (candidates) for (const option of select.options) {
+        if (candidates.some(level => String(level) === option.value)) option.text += '（候補）';
+      }
+      return select;
+    });
     if (item)
       displayFields.push(labelled('所持数', number));
     else {
@@ -973,6 +999,7 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
           const previousCorrections = active.correctedLevels;
           active.correctedLevels = values.map((value, i) => value !== null &&
             (!!previousCorrections?.[i] || value !== active.values[i]));
+          active.levelCandidates = active.levelCandidates?.map((candidates, i) => values[i] === null ? candidates : null);
         }
         active.values = values;
         if (!item)

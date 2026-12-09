@@ -9,6 +9,11 @@ const profiles = {
 type SkillLayout = Mode | 'exchange';
 export type Outline = { width: number; height: number; white: Uint8Array; gold: Uint8Array };
 export type OutlineExample = { level: SkillLevel; pixels: number[] };
+export type SkillDigitCheck = {
+  crop: (x: number, y: number) => ImageData;
+  uncertain: (slot: number, levels: SkillLevel[]) => void;
+  fallbackExamples?: OutlineExample[];
+};
 type Strip = { width: number; height: number; pixels: number[] };
 
 export function outlinedPixels(rgba: Uint8ClampedArray, width: number, height: number): Outline {
@@ -218,7 +223,59 @@ function visibleTen(outline: Outline, x: number, y: number) {
   });
 }
 
-export function suggestOutlinedRow(source: Outline, layout: SkillLayout, examples: OutlineExample[]) {
+function skillDigitLoops({data, width, height}: ImageData, contrast: number) {
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    const r = data[4 * i], g = data[4 * i + 1], b = data[4 * i + 2];
+    mask[i] = Number(r >= 125 && g >= 104 && r - b >= contrast && g - b >= contrast / 2);
+  }
+  const holes: {y: number; area: number}[] = [];
+  for (let start = 0; start < mask.length; start++) {
+    if (mask[start]) continue;
+    const region = [start];
+    mask[start] = 1;
+    let border = false, sumX = 0, sumY = 0;
+    for (let i = 0; i < region.length; i++) {
+      const x = region[i] % width, y = Math.floor(region[i] / width);
+      sumX += x;
+      sumY += y;
+      border ||= x === 0 || x === width - 1 || y === 0 || y === height - 1;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height) continue;
+        const next = region[i] + dx + dy * width;
+        if (!mask[next]) {
+          mask[next] = 1;
+          region.push(next);
+        }
+      }
+    }
+    const area = region.length, x = sumX / area, y = sumY / area;
+    if (!border && area >= 10 && area <= 130 && x > width * .2 && x < width * .82 && y > height * .14 && y < height * .9)
+      holes.push({y: y / height, area});
+  }
+  return holes.sort((a, b) => a.y - b.y);
+}
+
+function readSkillDigitShape(glyph: ImageData, first: SkillLevel) {
+  // Require the hole pattern to survive different color thresholds. An 8 has a
+  // second enclosed area, while 6 and 9 have one in opposite halves of the glyph.
+  const observations = [32, 47, 60].map(contrast => {
+    const holes = skillDigitLoops(glyph, contrast);
+    const [top, bottom] = holes;
+    if (holes.length === 1) return top.y >= .59 ? 6 : top.y <= .48 ? 9 : undefined;
+    if (holes.length === 2 && top.y <= .48 && bottom.y >= .59) {
+      if (top.area >= .56 * bottom.area) return 8;
+      // Resampling can close the small opening at the top of a 6.
+      if (first === 6 && top.area <= .52 * bottom.area) return 6;
+    }
+    return undefined;
+  });
+  const agreed = observations[0];
+  return agreed !== undefined && observations[1] === agreed &&
+    (observations[2] === undefined || observations[2] === agreed) ? agreed : undefined;
+}
+
+export function suggestOutlinedRow(source: Outline, layout: SkillLayout, examples: OutlineExample[], check?: SkillDigitCheck) {
   const mode = layout === 'exchange' ? 'append' : layout;
   const outline = layout === 'exchange' ? { ...source, white: source.gold } : source;
   const profile = profiles[mode], known = [...new Set(examples.map((r) => r.level))].sort((a, b) => a - b);
@@ -317,6 +374,33 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
           match <= .72 && pairedAppendDash(outline, x, y))) read[missing] = 0;
       if (level === 1 && match <= .53 && visibleAppendOne(outline, x, y) &&
           goldLevels.every(rival => rival === 1 || rankedDistance(rival, x, y) >= match + .09)) read[missing] = 1;
+    }
+  }
+  if (!check) return read;
+  const contenders = [...goldLevels];
+  for (const level of [6, 8, 9] as const) {
+    if (byLevel.has(level)) continue;
+    const fallback = check.fallbackExamples?.filter(example => example.level === level);
+    if (!fallback?.length) continue;
+    byLevel.set(level, fallback.map(example => packPixels(example.pixels)));
+    contenders.push(level);
+  }
+  for (const [slot, level] of read.entries()) {
+    if (level !== 6 && level !== 8 && level !== 9) continue;
+    const x = best!.positions[slot], y = best!.y;
+    const first = rankedDistance(level, x, y);
+    const rival = contenders.filter(other => other !== level)
+      .sort((a, b) => rankedDistance(a, x, y) - rankedDistance(b, x, y))[0];
+    if (rival === undefined || (level === 8 ? rival !== 6 && rival !== 9 : rival !== 8) ||
+        rankedDistance(rival, x, y) - first > .035) continue;
+
+    // Read the glyph directly from the source image without resizing the whole card again.
+    const candidates = [level, rival];
+    const shape = readSkillDigitShape(check.crop(x, y), level);
+    if (shape !== undefined && candidates.includes(shape)) read[slot] = shape;
+    else {
+      read[slot] = null;
+      check.uncertain(slot, candidates);
     }
   }
   return read;

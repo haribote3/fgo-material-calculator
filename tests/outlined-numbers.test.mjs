@@ -188,6 +188,39 @@ test('gold numeral matching tolerates portrait detail along the outer rows', () 
   assert.deepEqual(suggestOutlinedRow(query, 'normal', pack.examples), levels);
 });
 
+test('close 6/8 and 8/9 matches use the original digit or return both candidates', () => {
+  const glyph = level => {
+    const width = 33, height = 39, data = new Uint8ClampedArray(width * height * 4);
+    const ring = (top, bottom) => {
+      for (let y = top; y <= bottom; y++) for (let x = 10; x <= 22; x++) {
+        if (Math.min(x - 10, 22 - x, y - top, bottom - y) < 2)
+          data.set([245, 224, 47, 255], (y * width + x) * 4);
+      }
+    };
+    if (level === 8 || level === 9) ring(8, 19);
+    if (level === 6 || level === 8) ring(20, 34);
+    return {width, height, data};
+  };
+  for (const [mode, input, pair] of [['normal', [0, 9, 10], [6, 8]], ['append', [0, 0, 9, 0, 10], [8, 9]]]) {
+    const source = mask(input, 0, 0, mode);
+    const examples = trainOutlinedRow(source, mode, input);
+    const slot = input.indexOf(9), digit = examples.find(row => row.level === 9);
+    const base = examples.filter(row => row.level !== 9);
+    base.push({...digit, level: pair[0]});
+    const fallbackExamples = [{...digit, level: pair[1]}];
+    for (const level of [...pair, null]) {
+      const uncertain = [];
+      const values = suggestOutlinedRow(source, mode, base, {
+        crop: () => glyph(level), fallbackExamples, uncertain: (i, candidates) => uncertain.push([i, candidates]),
+      });
+      const expected = [...input];
+      expected[slot] = level;
+      assert.deepEqual(values, expected);
+      assert.deepEqual(uncertain, level === null ? [[slot, pair]] : []);
+    }
+  }
+});
+
 test('normal level ten stays readable when the strip contains background near its outside rows', () => {
   const levels = [9, 9, 10];
   const pack = addOutlineExamples(emptyOutlinePack('normal'), trainOutlinedRow(mask(levels), 'normal', levels));

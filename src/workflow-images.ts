@@ -47,6 +47,7 @@ export type Reading = {
   outline?: Outline;
   outlineScreen?: SkillScreen;
   readLevels?: (SkillLevel | null)[];
+  levelCandidates?: (SkillLevel[] | null)[];
   portraitPreview?: string;
   levelPreview?: string;
 });
@@ -498,7 +499,8 @@ function sharedStockCandidate(original: Glyph[][], enlarged: Glyph[][], pack: Te
   if (resized.has(value)) return {value, glyphs};
 }
 
-export function suggestReading(row: Reading, pack: Learning, partialAtlas = false) {
+export function suggestReading(row: Reading, pack: Learning, partialAtlas = false,
+  digitCrop?: (x: number, y: number) => ImageData) {
   if (row.verified)
     return;
   if (row.screen === 'items' && row.icon) {
@@ -532,18 +534,30 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     const mode = skillMode(row.screen);
     const learned = pack[mode].examples;
     const outline = row.outline;
+    const observed = (entry: {value: SkillLevel | null; candidates: SkillLevel[] | null}) =>
+      entry.value !== null || entry.candidates !== null;
     const read = (screen: SkillScreen) => {
-      const values = suggestOutlinedRow(outline, screen, learned);
-      if (values.every(value => value !== null)) return values;
-      const fallback = suggestOutlinedRow(outline, screen, fallbackSkillTemplates(screen));
-      return values.map((value, i) => value ?? fallback[i] ?? null);
+      const recognize = (templates: OutlinePack['examples']) => {
+        const candidates = Array<SkillLevel[] | null>(slotCount[mode]).fill(null);
+        const levels = suggestOutlinedRow(outline, screen, templates, digitCrop && {
+          crop: digitCrop, uncertain: (slot, values) => { candidates[slot] = values; },
+          fallbackExamples: fallbackSkillTemplates(screen),
+        });
+        return levels.map((value, i) => ({value, candidates: candidates[i]}));
+      };
+      const levels = recognize(learned);
+      if (levels.every(observed)) return levels;
+      const fallback = recognize(fallbackSkillTemplates(screen));
+      return levels.map((entry, i) => observed(entry) ? entry : fallback[i]);
     };
     const primary = read(row.screen);
-    const alternate = row.screen === 'append' && primary.some(value => value === null) ? read('exchange') : [];
-    const preferExchange = alternate.filter(value => value !== null).length > primary.filter(value => value !== null).length;
+    const alternate = row.screen === 'append' && !primary.every(observed) ? read('exchange') : [];
+    const preferExchange = alternate.filter(observed).length > primary.filter(observed).length;
     row.outlineScreen = preferExchange ? 'exchange' : row.screen;
-    row.readLevels = row.values.map((value, i) =>
-      row.readLevels?.[i] ?? value ?? (preferExchange ? alternate[i] : primary[i]) ?? null);
+    const detected = preferExchange ? alternate : primary;
+    if (digitCrop) row.levelCandidates = detected.map(entry => entry.candidates);
+    row.readLevels = row.values.map((value, i) => row.levelCandidates?.[i] ? null :
+      row.readLevels?.[i] ?? value ?? detected[i].value);
     row.values = row.readLevels.map(candidate => mode === 'normal' && candidate === 0 ? 1 : candidate);
     suggestServantIdentity(row, pack, partialAtlas);
   }
@@ -667,8 +681,14 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
           reading.portraitPreview = crop(ctx.canvas, {...card, h: Math.round(card.h * .63)}).toDataURL('image/jpeg', .8);
           reading.levelPreview = crop(ctx.canvas, levels).toDataURL('image/png');
         }
+        suggestReading(reading, pack, false, (x, y) => {
+          const source = original({x: card.x + (x - 6) * card.w / w,
+            y: card.y + (y - 7) * card.h / h, w: 11 * card.w / w, h: 13 * card.h / h});
+          const glyph = crop(bitmap, source, 33, 39).getContext('2d')!;
+          return glyph.getImageData(0, 0, 33, 39);
+        });
       }
-      suggestReading(reading, pack);
+      if (reading.screen === 'items') suggestReading(reading, pack);
       capture.rows.push(reading);
     }
     capture.message = capture.rows.length ? `${capture.rows.length}件の候補` : 'カードを検出できませんでした。画像を見ながら手入力できます。';
