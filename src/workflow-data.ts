@@ -12,6 +12,7 @@ export type NamedEntry = {
   atlasIds?: string[];
   type?: string;
   uses?: string[];
+  icon?: string;
   background?: MaterialTier;
 };
 const classLabels: Record<string, string> = {
@@ -92,10 +93,16 @@ export function applySkillReadings(plan: Plan, readings: ReadingValues[]) {
   }
 }
 async function getJson(url: string): Promise<unknown> {
-  const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(20000) });
-  if (!response.ok)
-    throw new Error(`Atlas Academyからデータを取得できませんでした（HTTP ${response.status}）。`);
-  return response.json();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: controller.signal });
+    if (!response.ok)
+      throw new Error(`Atlas Academyからデータを取得できませんでした（HTTP ${response.status}）。`);
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 export class AtlasData {
   private people?: Promise<NamedEntry[]>;
@@ -132,6 +139,8 @@ export class AtlasData {
       } else {
         if (typeof data.type === 'string') entry.type = data.type;
         entry.uses = materialUses(data.uses);
+        if (typeof data.icon === 'string' && /^https:\/\/static\.atlasacademy\.io\/JP\/Items\/\d+\.png$/.test(data.icon))
+          entry.icon = data.icon;
         const background = materialTier(data.background);
         if (background) entry.background = background;
       }
@@ -161,14 +170,25 @@ export class AtlasData {
     this.startNext();
     return task;
   }
-  async prefetch(ids: Iterable<string>) {
-    const known = new Set((await this.servantList()).map(entry => entry.id));
-    await Promise.allSettled([...new Set(ids)].filter(id => known.has(id)).map(id => this.detail(id)));
+  private async releasedIds(ids: string[], bundled: NamedEntry[]) {
+    const known = new Set(bundled.map(entry => entry.id));
+    if (ids.every(id => known.has(id))) return known;
+    const directory = await this.servantList().catch(error => {
+      if (known.size) return [];
+      throw error;
+    });
+    for (const entry of directory) known.add(entry.id);
+    return known;
   }
-  async calculate(plan: Plan, onProgress?: (done: number, total: number) => void) {
-    const known = new Map((await this.servantList()).map(entry => [entry.id, entry.name]));
-    const catalog: Catalog = { schemaVersion: 1, region: 'JP', source: 'Atlas Academy', dataVersion: 'JP API', sourceSha256: '0'.repeat(64), servants: [], unavailable: [] };
+  async prefetch(ids: Iterable<string>, bundled: NamedEntry[] = []) {
+    const unique = [...new Set(ids)];
+    const known = await this.releasedIds(unique, bundled);
+    await Promise.allSettled(unique.filter(id => known.has(id)).map(id => this.detail(id)));
+  }
+  async calculate(plan: Plan, onProgress?: (done: number, total: number) => void, bundled: NamedEntry[] = []) {
     const ids = [...new Set(plan.individuals.map(person => person.collectionNo))];
+    const known = await this.releasedIds(ids, bundled);
+    const catalog: Catalog = { schemaVersion: 1, region: 'JP', source: 'Atlas Academy', dataVersion: 'JP API', sourceSha256: '0'.repeat(64), servants: [], unavailable: [] };
     let done = 0;
     await Promise.all(ids.map(async collectionNo => {
       try {

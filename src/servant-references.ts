@@ -4,6 +4,7 @@ import { featureDistances, MAX_REFS, validateLibrary, type Feature, type Rect, t
 export type PortraitFeatures = { centered: Feature; legacy: Feature; exchange?: readonly Feature[]; iconRegions?: readonly Feature[] };
 export type ServantReferences = { schemaVersion: 2; kind: 'servant'; centered: Reference[]; legacy: Reference[] };
 export type ServantCandidate = { id: string; distance: number };
+type ServantSuggestion = { id: string; candidates: string[]; suggestedCode?: string };
 export const FACE_VARIANT_PREFIX = 'face-icon:';
 export const ATLAS_PILOT_VARIANT_PREFIX = 'atlas-face:';
 
@@ -77,7 +78,7 @@ export function rankServantReferences(features: PortraitFeatures, pack: ServantR
   return rank([features.legacy], pack.legacy, .65, .18);
 }
 
-export function suggestServant(features: PortraitFeatures, pack: ServantReferences, partialAtlas = false) {
+export function suggestServant(features: PortraitFeatures, pack: ServantReferences, partialAtlas = false): ServantSuggestion {
   const {rgb} = features.centered;
   const hasDetail = rgb.some((value, i) => Math.abs(value - rgb[i % 3]) > 12);
   if (!hasDetail) return { id: '', candidates: [] as string[] };
@@ -112,10 +113,13 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
   if (!id && candidates.length < 3) {
     const atlasFaces = pack.centered.filter(ref => ref.variant.startsWith(ATLAS_PILOT_VARIANT_PREFIX));
     const [best, next] = rank(features.iconRegions ?? [features.centered], atlasFaces, .35, .22);
-    // Atlas face icons suggest a name. Automatic assignment uses confirmed screenshot references.
     const cutoff = partialAtlas ? .11 : .15;
-    if (best && best.distance <= cutoff && (!next || next.distance - best.distance >= .04) && !candidates.includes(best.id))
-      candidates.push(best.id);
+    if (best && best.distance <= cutoff && (!next || next.distance - best.distance >= .04)) {
+      if (!candidates.includes(best.id)) candidates.push(best.id);
+      if ((!partialAtlas || !!next && next.distance - best.distance >= .055) &&
+          candidates.every(candidate => candidate === best.id))
+        return {id, candidates, suggestedCode: best.id};
+    }
   }
   return {id, candidates};
 }

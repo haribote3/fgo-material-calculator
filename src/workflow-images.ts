@@ -5,6 +5,7 @@ import { atlasPortraitRegion, FACE_VARIANT_PREFIX, emptyServantReferences, excha
 import { addOutlineExamples, emptyOutlinePack, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
 import { emptyTemplates, extractCountGlyphs, MAX_COUNT_TEMPLATES, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
 import { numberGlyphAlternatives } from './item-number.js';
+import { materialIconFeature } from './atlas-material-icons.js';
 import { slotCount, type SkillMode } from './workflow-data.js';
 import type { SkillLevel } from './skill-core.js';
 type SkillScreen = Exclude<Screen, 'items'>;
@@ -17,12 +18,14 @@ export type Reading = {
   bounds?: Rect;
   preview: string;
   code: string;
+  suggestedCode?: string;
   values: (SkillLevel | null)[];
   count: number | null;
   verified: boolean;
 } & ({
   screen: 'items';
   icon?: Feature;
+  atlasIcon?: Feature;
   glyphs?: Glyph[];
   numberOptions?: Glyph[][];
   countCandidate?: number;
@@ -370,11 +373,13 @@ export function suggestServantIdentity(row: Reading, pack: Learning, partialAtla
   const known = confirmedReference(row, row.portrait.centered, pack.servants);
   if (known) {
     row.code = known;
+    row.suggestedCode = undefined;
     row.candidateIds = [known];
     return;
   }
-  const {id, candidates} = suggestServant(row.portrait, savedServantReferences(pack), partialAtlas);
+  const {id, candidates, suggestedCode} = suggestServant(row.portrait, savedServantReferences(pack), partialAtlas);
   row.code = id;
+  row.suggestedCode = suggestedCode;
   row.candidateIds = candidates;
 }
 
@@ -480,7 +485,10 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
       if (screen === 'items') {
         const icon = crop(ctx.canvas, regions.icon);
         reading = {...entry, screen, values: [], icon: localImageFeature(icon)};
-        if (showLevelPreview) reading.iconPreview = icon.toDataURL('image/jpeg', .8);
+        if (showLevelPreview) {
+          reading.iconPreview = icon.toDataURL('image/jpeg', .8);
+          reading.atlasIcon = materialIconFeature(icon);
+        }
         const name = original({...regions.name, y: regions.name.y + 1, h: regions.name.h - 7});
         reading.namePreview = itemNamePreview(bitmap, name);
         const digits = regions.countDigits;

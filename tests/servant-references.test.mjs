@@ -111,11 +111,12 @@ test('a separately imported face icon suggests a known name on first use and req
   assert.deepEqual(suggestServant({centered:bold, legacy:bold}, pack), {id:'', candidates:['268']});
 });
 
-test('the automatic Atlas gallery only suggests strong names and preserves confirmed matches', () => {
+test('the Atlas gallery allows unambiguous matches in calculations and preserves confirmed matches', () => {
   const detailed = {...close, rgb: Array.from({length:192}, (_, i) => (i % 24) * 6)};
   const portrait = {centered:detailed, legacy:detailed};
   const pack = {...emptyServantReferences(), centered: [ref('5', ATLAS_PILOT_VARIANT_PREFIX+'5', detailed)]};
-  assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:['5']});
+  assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:['5'], suggestedCode:'5'});
+  assert.deepEqual(suggestServant(portrait, pack, true), {id:'', candidates:['5']});
   pack.centered.push(ref('7', ATLAS_PILOT_VARIANT_PREFIX+'7', detailed));
   assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:[]});
   pack.centered.push(ref('8', 'confirmed-screenshot', detailed));

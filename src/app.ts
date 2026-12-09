@@ -8,6 +8,7 @@ import { readVerifiedLearning, verifiedServantUpdates } from './verification-lea
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import { materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import { atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
+import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
 import type { Reference } from './recognition-core.js';
 import type { Screen } from './layout-core.js';
 import type { SkillLevel } from './skill-core.js';
@@ -64,6 +65,7 @@ const peopleLabels = new Map<string, string>();
 const captures = new Map<string, Capture>();
 const excluded = new Set<string>();
 const removedServants = new Set<string>();
+const stockOverrides = new Set<string>();
 let appliedRows = new WeakSet<Reading>();
 let scopeChoice: SkillScope | 'auto' = 'auto', savedScope: SkillScope | undefined, resultScope: SkillScope = 'normal';
 let reviewEpoch = 0, backgroundReview = Promise.resolve(), reviewScheduled = false;
@@ -83,6 +85,7 @@ let view = 'import', nextPickerReview = false, manualIndex = 0;
 let reviewKind: 'servant' | 'normal' | 'append' | 'items' = 'servant';
 const views = ['import', 'review', 'goals', 'results'];
 const allRows = () => [...captures.values()].flatMap(c => c.rows).filter(r => !excluded.has(r.key));
+const recognizedCode = (row: Reading) => row.code || row.suggestedCode || '';
 const picks = el<HTMLInputElement>('screenshots');
 const editor = el<HTMLDialogElement>('rowEditor');
 const settings = el<HTMLDialogElement>('preferences');
@@ -98,10 +101,10 @@ async function loadDirectory(items: boolean) {
   return list;
 }
 function prefetch(ids: string[]) {
-  if (ids.length) void atlas.prefetch(ids).catch(() => {});
+  if (ids.length) void atlas.prefetch(ids, atlasPeople).catch(() => {});
 }
 function automaticScope(): SkillScope {
-  const modes = new Set(allRows().filter(row => row.screen !== 'items' && row.code && !removedServants.has(row.code) &&
+  const modes = new Set(allRows().filter(row => row.screen !== 'items' && recognizedCode(row) && !removedServants.has(recognizedCode(row)) &&
     (row.verified || row.values.some(value => value !== null))).map(modeOf));
   return modes.size === 2 ? 'both' : modes.values().next().value ?? savedScope ??
     (plan.individuals.some(person => person.append.some(level => (level ?? 1) > 1) ||
@@ -155,15 +158,17 @@ function queueReviewEdit(row: Reading) {
           target.countCandidate = reading.countCandidate;
           target.glyphs = reading.glyphs;
         } else if (target.screen !== 'items' && reading.screen !== 'items') {
-          changed ||= (target.candidateIds ?? []).join() !== (reading.candidateIds ?? []).join();
+          changed ||= target.suggestedCode !== reading.suggestedCode ||
+            (target.candidateIds ?? []).join() !== (reading.candidateIds ?? []).join();
           target.candidateIds = reading.candidateIds;
+          target.suggestedCode = reading.suggestedCode;
           target.readLevels = reading.readLevels;
           target.outlineScreen = reading.outlineScreen;
         }
       }
       save();
       if (changed && view === 'review') showReview();
-      if (changed) prefetch(rows.filter(row => row.screen !== 'items' && row.code).map(row => row.code));
+      if (changed) prefetch(rows.filter(row => row.screen !== 'items').map(recognizedCode).filter(Boolean));
     }
   })().catch(() => setStatus('reviewStatus', '修正は保持しました。読み取り候補の更新に失敗しました。', true))
     .finally(() => { reviewScheduled = false; });
@@ -190,12 +195,18 @@ async function refreshLoadedServantNames() {
       const previous = snapshot[i], update = pending[i];
       if (row.screen === 'items' || update.screen === 'items' || previous.screen === 'items' ||
           row.verified || appliedRows.has(row) || excluded.has(row.key)) continue;
-      if (row.code !== previous.code || (row.candidateIds ?? []).join() !== (previous.candidateIds ?? []).join()) continue;
-      changed ||= row.code !== update.code || (row.candidateIds ?? []).join() !== (update.candidateIds ?? []).join();
+      if (row.code !== previous.code || row.suggestedCode !== previous.suggestedCode ||
+          (row.candidateIds ?? []).join() !== (previous.candidateIds ?? []).join()) continue;
+      changed ||= row.code !== update.code || row.suggestedCode !== update.suggestedCode ||
+        (row.candidateIds ?? []).join() !== (update.candidateIds ?? []).join();
       row.code = update.code;
+      row.suggestedCode = update.suggestedCode;
       row.candidateIds = update.candidateIds;
     }
-    if (changed && view === 'review') showReview();
+    if (changed) {
+      if (view === 'review') showReview();
+      else prefetch(rows.map(recognizedCode).filter(code => code && !removedServants.has(code)));
+    }
   } catch {
     setStatus('reviewStatus', '登録した顔見本で名前を更新できませんでした。', true);
   } finally {
@@ -363,7 +374,6 @@ async function importFiles(files: File[], fromReview: boolean) {
         }
         const capture = await inspectScreenshot(file, sha, pack, undefined, true);
         captures.set(sha, capture);
-        if (capture.screen === 'items' && capture.rows.length) void readItemNames();
         added++;
       }
       catch (error) {
@@ -378,6 +388,7 @@ async function importFiles(files: File[], fromReview: boolean) {
     renderCaptures();
     const unresolved = [...captures.values()].filter(c => !c.rows.length).length;
     setStatus(status, [`${added}枚を追加`, duplicates ? `同じ画像${duplicates}枚を除外` : '', unresolved ? `${unresolved}枚はスクショ取込で確認してください` : '', ...messages].filter(Boolean).join('。'), !!messages.length);
+    if (allRows().some(row => row.screen === 'items')) void readItemNames();
     if (view === 'review')
       showReview();
     matchAtlasFaces();
@@ -399,7 +410,7 @@ function displayKind(kind: typeof reviewKind, rows: Reading[]) {
 function groupRows(rows: Reading[]) {
   const result = new Map<string, Reading[]>();
   for (const row of rows) {
-    const key = row.code || row.key;
+    const key = recognizedCode(row) || row.key;
     const bucket = result.get(key) ?? [];
     bucket.push(row);
     result.set(key, bucket);
@@ -437,26 +448,28 @@ function showReview() {
     row.screen !== 'items' && (row.code || row.candidateIds?.length))) {
     void loadDirectory(false).then(() => { if (view === 'review') renderReview(); }).catch(() => {});
   }
-  prefetch(allRows().filter(row => row.screen !== 'items' && row.code && !removedServants.has(row.code)).map(row => row.code));
+  prefetch(allRows().filter(row => row.screen !== 'items').map(recognizedCode).filter(code => code && !removedServants.has(code)));
   if (items) void readItemNames();
 }
 
 let materialOcrRunning = false;
+let materialIcons: ReturnType<typeof loadMaterialIcons> | undefined;
+let materialIconPass: Promise<void> | undefined;
 const namesChecked = new WeakSet<Reading>();
 const ignoredItems = new WeakSet<Reading>();
 type ItemReading = Extract<Reading, {screen: 'items'}>;
 function acceptedMaterial(row: ItemReading) {
-  const item = itemDirectory.get(row.code);
+  const item = itemDirectory.get(recognizedCode(row));
   return item ? isSkillMaterial(item) : !ignoredItems.has(row);
 }
 function materialRowOrder(row: Reading) {
   if (row.screen !== 'items') return 0;
-  return materialOrder(itemDirectory.get(row.code || row.materialCandidateIds?.[0] || '')?.background);
+  return materialOrder(itemDirectory.get(recognizedCode(row) || row.materialCandidateIds?.[0] || '')?.background);
 }
 async function readItemNames() {
   if (materialOcrRunning) return;
   const pending = allRows().filter((row): row is ItemReading =>
-    row.screen === 'items' && !!row.namePreview && !row.code && !namesChecked.has(row));
+    row.screen === 'items' && !!(row.atlasIcon || row.namePreview) && !recognizedCode(row) && !namesChecked.has(row));
   if (!pending.length && (itemDirectory.size || !allRows().some(row => row.screen === 'items'))) return;
   materialOcrRunning = true;
   let worker: Awaited<ReturnType<typeof startMaterialNameOcr>> | undefined;
@@ -467,15 +480,36 @@ async function readItemNames() {
   };
   try {
     status('素材名の読み取りを準備中…');
-    const matchName = materialNameMatches(await loadDirectory(true));
-    if (!pending.length) { status(''); return; }
+    const directory = loadDirectory(true);
+    const iconPass = directory.then(async entries => {
+      if (!pending.some(row => row.atlasIcon)) return;
+      status('Atlas Academyの素材アイコンを照合中…');
+      materialIcons ??= loadMaterialIcons(entries);
+      const references = await materialIcons;
+      for (const row of pending) {
+        if (row.verified || recognizedCode(row) || !row.atlasIcon) continue;
+        const id = matchMaterialIcon(row.atlasIcon, references);
+        if (id || !row.namePreview) namesChecked.add(row);
+        if (id) {
+          if (isSkillMaterial(itemDirectory.get(id)!)) row.suggestedCode = id;
+          else ignoredItems.add(row);
+        }
+      }
+      if (view === 'review' && reviewKind === 'items') renderReview();
+    });
+    materialIconPass = iconPass;
+    await iconPass;
+    materialIconPass = undefined;
+    const matchName = materialNameMatches(await directory);
+    const needsText = pending.filter(row => row.namePreview && !recognizedCode(row) && !namesChecked.has(row));
+    if (!needsText.length) { status(''); return; }
     worker = await startMaterialNameOcr();
-    for (const [i, row] of pending.entries()) {
-      if (row.verified || row.code) continue;
-      status(`素材名を読み取り中 ${i + 1} / ${pending.length}`);
+    for (const [i, row] of needsText.entries()) {
+      if (row.verified || recognizedCode(row)) continue;
+      status(`素材名を読み取り中 ${i + 1} / ${needsText.length}`);
       const {ids, exact} = await readMaterialName(worker, row.namePreview!, matchName, row.icon);
       namesChecked.add(row);
-      if (!row.verified && !row.code) {
+      if (!row.verified && !recognizedCode(row)) {
         row.materialCandidateIds = ids.filter(code => isSkillMaterial(itemDirectory.get(code)!));
         if (exact && ids.length && !row.materialCandidateIds.length) ignoredItems.add(row);
       }
@@ -486,6 +520,7 @@ async function readItemNames() {
     failed = true;
     status('素材名を読み取れませんでした。候補一覧から選べます。', true);
   } finally {
+    materialIconPass = undefined;
     if (worker) await worker.terminate().catch(() => {});
     materialOcrRunning = false;
     if (view === 'review' && reviewKind === 'items') renderReview();
@@ -602,13 +637,19 @@ function renderReview() {
   }
   headers.push('状態');
   const rendered = groups.map(batch => {
-    const code = batch[0].code;
-    const data = items ? stockCount(batch) : stats ? combinedValues(batch, reviewKind as SkillMode) : code || null;
+    const code = recognizedCode(batch[0]);
+    const data = items ? stockCount(batch) : stats ? combinedValues(batch, reviewKind as SkillMode) : null;
     const itemCandidates = new Set(batch.flatMap(row =>
       row.screen === 'items' && row.countCandidate !== undefined ? [row.countCandidate] : []));
-    const missingMaterialName = items && !names.has(code);
-    const uncertain = missingMaterialName || !code || data === null || Array.isArray(data) && data.some(v => v === null);
-    const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' : '読み取り済み';
+    const missingName = !names.has(code);
+    const missingValue = items ? data === null : Array.isArray(data) ? data.includes(null) :
+      skillModes.some(mode => {
+        const matching = batch.filter(row => modeOf(row) === mode);
+        return matching.length > 0 && combinedValues(matching, mode).includes(null);
+      });
+    const uncertain = missingName || missingValue;
+    const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' :
+      batch.some(row => row.code) ? '読み取り済み' : '自動照合';
     const row = batch.find(entry => entry.verified) ?? batch[0];
     const candidate = row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0];
     const candidateName = !code && candidate ? names.get(candidate) : undefined;
@@ -632,8 +673,8 @@ function renderReview() {
       value = wrap;
     }
     const cells = Array.isArray(data) ? data.map(levelText) : [];
-    const priority = missingMaterialName ? Number(!!candidateName) : uncertain ? 2 : 3;
-    return {priority, order: items && (!missingMaterialName || candidateName) ? materialRowOrder(row) : 0,
+    const priority = missingName ? Number(!!candidateName) : missingValue ? 2 : 3;
+    return {priority, order: items && (!missingName || candidateName) ? materialRowOrder(row) : 0,
       cells: [identity, ...(items || stats ? [value, ...cells] : []), node('span', status, `flag${uncertain ? ' review' : ''}`)]};
   }).sort((a, b) => a.priority - b.priority || a.order - b.order).map(row => row.cells);
   root.replaceChildren(rendered.length ? table(headers, rendered, columns) : node('p', 'この種類の読み取り結果はありません。', 'empty'));
@@ -663,7 +704,7 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
       full.append(node('summary', 'カード全体'), image);
       preview.replaceChildren(thumbs, full, node('p', active.source));
     } else preview.replaceChildren(image, node('p', active.source));
-    const picker = directoryPicker(item, active.code);
+    const picker = directoryPicker(item, recognizedCode(active));
     const displayFields: HTMLElement[] = [];
     const candidates = node('div');
     const ids = active.verified ? [] : (active.screen === 'items' ? active.materialCandidateIds : active.candidateIds) ?? [];
@@ -708,6 +749,7 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
           throw new Error('所持数を入力してください。');
         appliedRows.delete(active);
         active.code = code;
+        active.suggestedCode = undefined;
         active.verified = true;
         active.count = count;
         active.values = skillFields.map(select => select.value === '' ? null : Number(select.value) as SkillLevel);
@@ -796,36 +838,67 @@ function addPerson() {
   void picker.load();
 }
 function applyScreenshots() {
-  const eligible = allRows().filter(row => row.screen === 'items' ? acceptedMaterial(row) : !removedServants.has(row.code));
+  const eligible = allRows().filter(row => row.screen === 'items' ? acceptedMaterial(row) : !removedServants.has(recognizedCode(row)));
   const rows = eligible.filter(r => r.code);
   const pendingGroups = new Set(rows.filter(r => !appliedRows.has(r)).map(r => `${r.screen === 'items' ? 'items' : modeOf(r)}:${r.code}`));
   const readings: ReadingValues[] = rows.filter(r => r.screen !== 'items' && pendingGroups.has(`${modeOf(r)}:${r.code}`))
     .map(r => ({ code: r.code, mode: modeOf(r), values: r.values, verified: r.verified }));
   applySkillReadings(plan, readings);
-  let conflicts = 0;
+  const conflicts = new Set<string>();
+  const identifiedStock = new Set<string>();
   for (const group of groupRows(rows.filter(r => r.screen === 'items'))) {
     const count = stockCount(group), code = group[0].code;
     if (count !== null) {
+      identifiedStock.add(code);
       if (pendingGroups.has(`items:${code}`))
         plan.stock[code] = count;
     }
     else if (group.some(row => row.count !== null))
-      conflicts++;
+      conflicts.add(code);
   }
   for (const row of rows)
     appliedRows.add(row);
   if (pendingGroups.size)
     dirty();
-  return { skipped: eligible.filter(r => !r.code).length, conflicts };
+
+  // An automatic match can be corrected or discarded in the review without leaving a
+  // wrongly identified servant or item in the saved plan.
+  const snapshot = structuredClone(plan);
+  const automatic = eligible.filter(row => !row.code && row.suggestedCode);
+  const identifiedSkills = new Set(rows.filter(row => row.screen !== 'items').map(row => `${modeOf(row)}:${row.code}`));
+  applySkillReadings(snapshot, automatic.filter(row => row.screen !== 'items' && !identifiedSkills.has(`${modeOf(row)}:${recognizedCode(row)}`))
+    .map(row => ({code: recognizedCode(row), mode: modeOf(row), values: row.values, verified: false})));
+  for (const group of groupRows(automatic.filter(row => row.screen === 'items'))) {
+    const code = recognizedCode(group[0]);
+    if (identifiedStock.has(code) || conflicts.has(code) || stockOverrides.has(code)) continue;
+    const count = stockCount(group);
+    if (count !== null) snapshot.stock[code] = count;
+    else if (group.some(row => row.count !== null)) conflicts.add(code);
+  }
+  return {snapshot, skipped: eligible.filter(row => !recognizedCode(row)).length, conflicts: conflicts.size};
 }
 async function runCalculation(fromReview = false) {
   if (!ready || calculating)
     return;
-  const review = applyScreenshots();
-  if (!plan.individuals.length) {
-    const pending = allRows().filter(row => row.screen !== 'items' && (!row.code || removedServants.has(row.code)) &&
+  if (materialIconPass) {
+    calculating = true;
+    const status = fromReview ? 'reviewStatus' : 'calculationStatus';
+    setStatus(status, '素材アイコンの照合を待っています…');
+    await materialIconPass.catch(() => {});
+    calculating = false;
+    setStatus(status, '');
+    if (view === 'review') renderReview();
+  }
+  const {snapshot, skipped, conflicts} = applyScreenshots();
+  if (!snapshot.individuals.length) {
+    const pending = allRows().filter(row => row.screen !== 'items' && !recognizedCode(row) &&
       (scopeChoice === 'auto' || scopeChoice === 'both' || modeOf(row) === scopeChoice));
-    const next = pending.find(row => row.screen !== 'items' && row.candidateIds?.length) ?? pending[0];
+    const candidate = pending.find(row => row.screen !== 'items' && row.candidateIds?.length);
+    if (!candidate && pending.length && (atlasFaceRequest || servantRefreshRunning || servantRefreshPending)) {
+      setStatus(fromReview ? 'reviewStatus' : 'calculationStatus', 'サーヴァントの名前を照合中です。照合が終わってから計算できます。');
+      return;
+    }
+    const next = candidate ?? pending[0];
     if (next) {
       reviewKind = modeOf(next);
       if (view !== 'review') showView('review');
@@ -837,7 +910,6 @@ async function runCalculation(fromReview = false) {
   setStatus('reviewStatus', '');
   const scope = scopeChoice === 'auto' ? automaticScope() : scopeChoice;
   if (savedScope !== scope) { savedScope = scope; save(); }
-  const snapshot = structuredClone(plan);
   for (const person of snapshot.individuals) {
     person.append = person.append.map(value => value === 0 ? 1 : value);
     if (scope === 'normal') person.appendTargets.fill(null);
@@ -850,18 +922,18 @@ async function runCalculation(fromReview = false) {
   setStatus('calculationStatus', '強化データを取得して計算しています…');
   el('retryCalculation').hidden = true;
   try {
-    await loadDirectory(false);
+    void loadDirectory(false).catch(() => {});
     const response = await atlas.calculate(snapshot, (done, total) => {
       if (done < total && started === revision)
         setStatus('calculationStatus', `強化データを確認中 ${done} / ${total}騎`);
-    });
+    }, atlasPeople);
     if (started !== revision)
       return;
     result = response;
     resultScope = scope;
     for (const row of result.resources)
       materials.set(row.id, row.name);
-    const notices = [review.skipped ? `名前を選んでいない読み取り結果${review.skipped}件は集計外です。` : '', review.conflicts ? `所持数が食い違う素材${review.conflicts}件は反映していません。` : '', response.issues.length ? '取得できた強化データで計算しました。データを取得できなかった枠があります。' : ''];
+    const notices = [skipped ? `名前が未確定の読み取り結果${skipped}件は集計外です。` : '', conflicts ? `所持数が食い違う素材${conflicts}件は反映していません。` : '', response.issues.length ? '取得できた強化データで計算しました。データを取得できなかった枠があります。' : ''];
     setStatus('calculationStatus', notices.filter(Boolean).join(' '));
     if (view === 'results')
       renderResults();
@@ -910,6 +982,7 @@ function renderResults() {
       try {
         const value = readNumber(input.value);
         plan.stock[r.id] = value;
+        stockOverrides.add(r.id);
         r.owned = value;
         r.shortage = value === null ? null : Math.max(0, r.required - value);
         save();
@@ -1057,6 +1130,7 @@ on('backupIn', 'change', async () => {
     scopeChoice = 'auto';
     savedScope = undefined;
     removedServants.clear();
+    stockOverrides.clear();
     appliedRows = new WeakSet();
     dirty();
     showView(view);
@@ -1087,6 +1161,7 @@ on('deleteSaved', 'click', () => {
   captures.clear();
   excluded.clear();
   removedServants.clear();
+  stockOverrides.clear();
   appliedRows = new WeakSet();
   dirty(true);
   setStatus('servantRefsStatus', '');

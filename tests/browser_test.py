@@ -1181,6 +1181,25 @@ try:
             portrait.close();
             return canvas.toDataURL().split(',')[1];
         }""",base64.b64encode(synthetic['buffer']).decode())
+        sample_inventory=isolated.evaluate("""async encoded => {
+            const image=new Image();
+            image.src='data:image/png;base64,'+encoded;
+            await image.decode();
+            const canvas=document.createElement('canvas');
+            canvas.width=image.width;
+            canvas.height=image.height;
+            const ctx=canvas.getContext('2d');
+            ctx.drawImage(image,0,0);
+            ctx.fillStyle='#02a148';
+            ctx.fillRect(185,119,110,116);
+            const screenshot=canvas.toDataURL().split(',')[1];
+            canvas.width=canvas.height=128;
+            ctx.fillStyle='#02a148';
+            ctx.fillRect(0,0,128,128);
+            return [screenshot,canvas.toDataURL().split(',')[1]];
+        }""",widescreen)
+        material['icon']=asset_host+'/JP/Items/701.png'
+        atlas_faces[material['icon']]=base64.b64decode(sample_inventory[1])
         atlas_directory_blocked=True
         atlas_catalog={'schemaVersion':1,'servants':{'137':['f_2001003.png']},
                        'names':{'137':{'name':'カタログの名前','className':'archer'}}}
@@ -1192,13 +1211,28 @@ try:
         fallback_app.on('pageerror',lambda e:errors.append(str(e)))
         fallback_app.goto(origin+'/dist/index.html')
         expect(fallback_app.locator('#pick')).to_be_enabled()
-        fallback_app.locator('#screenshots').set_input_files(synthetic)
+        fallback_app.locator('#screenshots').set_input_files([synthetic, {
+            'name':'inventory.png','mimeType':'image/png','buffer':base64.b64decode(sample_inventory[0])
+        }])
         expect(fallback_app.locator('#openReview')).to_be_enabled()
         fallback_app.locator('#openReview').click()
         expect(fallback_app.locator('#atlasFaceStatus')).to_have_text('Atlas Academyの顔見本を読み込みました。')
-        expect(fallback_app.locator('#reviewTable')).to_contain_text('弓 カタログの名前（候補）')
+        expect(fallback_app.locator('#reviewTable .table-row-button').filter(has_text='弓 カタログの名前').first).to_have_text('弓 カタログの名前')
+        fallback_app.locator('#reviewTabs button[data-kind="items"]').click()
+        item_rows=fallback_app.locator('#reviewTable tbody tr')
+        expect(item_rows.locator('.table-row-button')).to_have_text(['素材を選ぶ','架空の素材'],timeout=25000)
+        expect(item_rows.last).to_contain_text('自動照合')
+        fallback_app.locator('#quickCalculate').click()
+        expect(fallback_app.locator('#rowEditor')).to_be_hidden()
+        expect(fallback_app.locator('#resultData')).to_contain_text('計算対象 通常スキルのみ')
+        expect(fallback_app.locator('#resultData li')).to_contain_text('弓 カタログの名前')
+        expect(fallback_app.get_by_label('架空の素材の所持数',exact=True)).to_have_value('98')
+        assert fallback_app.evaluate("""async () => {
+            const {readWorkflow}=await import('./workflow-data.js');
+            return !(await readWorkflow()).plan.individuals.length;
+        }""")
         fallback_workflow.close()
-        print('PASS Atlas candidates display with bundled names when the name API and newer browser facilities are unavailable')
+        print('PASS Atlas matches calculate without selecting a name, even with the name API unavailable')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors
