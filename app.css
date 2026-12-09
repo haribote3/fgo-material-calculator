@@ -571,6 +571,17 @@ input:not([type=file],[type=checkbox]), select {
 .stock-panel {
   margin-top: .55rem;
 }
+.result-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: .25rem .9rem;
+  margin-top: .55rem;
+}
+.result-filters select {
+  min-width: 10rem;
+}
 .stock-panel td:not(:first-child),.stock-panel th:not(:first-child) {
   text-align: right;
   font-variant-numeric: tabular-nums;

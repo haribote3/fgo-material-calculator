@@ -70,6 +70,7 @@ const removedServants = new Set<string>();
 const stockOverrides = new Set<string>();
 let appliedRows = new WeakSet<Reading>();
 let scopeChoice: SkillScope | 'auto' = 'auto', savedScope: SkillScope | undefined, resultScope: SkillScope = 'normal';
+let shortageOnly = false, resultSort: 'material' | 'shortage' = 'material';
 let reviewEpoch = 0, backgroundReview = Promise.resolve(), reviewScheduled = false;
 let servantRefreshPending = false, servantRefreshRunning = false;
 let atlasFaces: Reference[] = [], atlasPeople: NamedEntry[] = [];
@@ -165,7 +166,8 @@ function queueReviewEdit(row: Reading) {
       for (const [i, reading] of output.pending.entries()) {
         const target = rows[i];
         if (target.verified || appliedRows.has(target) || excluded.has(target.key)) continue;
-        const code = target.nameVerified ? target.code : reading.code;
+        const keepName = target.nameVerified || (target.screen !== 'items' && !!recognizedCode(target));
+        const code = keepName ? target.code : reading.code;
         changed ||= target.code !== code || target.count !== reading.count ||
           target.values.some((value, slot) => value !== reading.values[slot]);
         target.code = code;
@@ -179,7 +181,7 @@ function queueReviewEdit(row: Reading) {
           target.glyphs = reading.glyphs;
           target.materialCandidateIds = candidates;
         } else if (target.screen !== 'items' && reading.screen !== 'items') {
-          if (!target.nameVerified) {
+          if (!keepName) {
             changed ||= target.suggestedCode !== reading.suggestedCode ||
               (target.candidateIds ?? []).join() !== (reading.candidateIds ?? []).join();
             target.candidateIds = reading.candidateIds;
@@ -208,7 +210,8 @@ async function refreshLoadedServantNames() {
     const stored = await readVerifiedLearning().catch(() => verifiedLearning);
     if (epoch !== reviewEpoch) return;
     verifiedLearning = stored;
-    const rows = allRows().filter(row => row.screen !== 'items' && row.portrait && !row.verified && !row.nameVerified && !appliedRows.has(row));
+    const rows = allRows().filter(row => row.screen !== 'items' && row.portrait &&
+      !recognizedCode(row) && !row.verified && !row.nameVerified && !appliedRows.has(row));
     if (!rows.length) return;
     const snapshot = rows.map(smallReading);
     const {pending} = await reviewInWorker({
@@ -276,7 +279,7 @@ async function loadAtlasFaces() {
   atlasFaceRequest = request;
   atlasFaceStatus('Atlas Academyの顔見本を準備中…');
   try {
-    const result = await atlasFaceGalleryInWorker(({finished,total,people:directory,partial}) => {
+    const result = await atlasFaceGalleryInWorker(({finished,total,people:directory}) => {
       if (request.signal.aborted) return;
       if (directory?.length) {
         atlasPeople = directory;
@@ -289,7 +292,6 @@ async function loadAtlasFaces() {
         }
         refreshReviewIndicators();
       }
-      if (partial) applyAtlasFaces(partial, true);
       atlasFaceStatus(`Atlas Academyの顔見本を取得中 ${fmt(finished)} / ${fmt(total)}`);
     }, request.signal);
     const icons = await classes;
@@ -1054,7 +1056,8 @@ function applyScreenshots(saveReadings = true) {
     const item = itemDirectory.get(code);
     return item ? isSkillMaterial(item) : !ignoredItems.has(row);
   });
-  const rows = eligible.filter(r => r.code);
+  const rows = eligible.filter(r => r.code && (r.screen === 'items' || r.verified || r.nameVerified || r.exactReference));
+  const confirmedRows = new Set(rows);
   const pendingGroups = new Set(rows.filter(r => !appliedRows.has(r)).map(r => `${r.screen === 'items' ? 'items' : modeOf(r)}:${r.code}`));
   const readings = rows.flatMap(r => r.screen !== 'items' && pendingGroups.has(`${modeOf(r)}:${r.code}`)
     ? [{code: r.code, mode: modeOf(r), values: r.values, corrected: r.correctedLevels}] : []);
@@ -1079,7 +1082,7 @@ function applyScreenshots(saveReadings = true) {
   // An automatic match can be corrected or discarded in the review without leaving a
   // wrongly identified servant or item in the saved plan.
   const snapshot = saveReadings ? structuredClone(confirmedPlan) : confirmedPlan;
-  const automatic = eligible.filter(row => !row.code && row.suggestedCode && !appliedRows.has(row));
+  const automatic = eligible.filter(row => recognizedCode(row) && !confirmedRows.has(row) && !appliedRows.has(row));
   applySkillReadings(snapshot, automatic.filter(row => row.screen !== 'items').map(row => ({
     code: recognizedCode(row), mode: modeOf(row), values: row.values,
   })));
@@ -1090,7 +1093,9 @@ function applyScreenshots(saveReadings = true) {
     if (count !== null) snapshot.stock[code] = count;
     else if (group.some(row => row.count !== null)) conflicts.add(code);
   }
-  return {snapshot, skipped: eligible.filter(row => !recognizedCode(row)).length, conflicts: conflicts.size};
+  const missingNames = eligible.filter(row => !recognizedCode(row));
+  return {snapshot, missingServants: missingNames.filter(row => row.screen !== 'items'), conflicts: conflicts.size,
+    missingItems: missingNames.filter(row => row.screen === 'items').length};
 }
 async function runCalculation(fromReview = false) {
   if (!ready || calculating || intake)
@@ -1105,7 +1110,7 @@ async function runCalculation(fromReview = false) {
     if (view === 'review') renderReview();
     if (intake) return;
   }
-  const {snapshot, skipped, conflicts} = applyScreenshots();
+  const {snapshot, missingServants, missingItems, conflicts} = applyScreenshots();
   if (!snapshot.individuals.length) {
     const pending = allRows().filter(row => row.screen !== 'items' && !recognizedCode(row) &&
       (scopeChoice === 'auto' || scopeChoice === 'both' || modeOf(row) === scopeChoice));
@@ -1125,6 +1130,10 @@ async function runCalculation(fromReview = false) {
   }
   setStatus('reviewStatus', '');
   const scope = scopeChoice === 'auto' ? automaticScope() : scopeChoice;
+  const skippedServants = missingServants.filter(row => scope === 'both' || modeOf(row) === scope).length;
+  const hasUnreadLevels = allRows().some(row => row.screen !== 'items' && recognizedCode(row) &&
+    !removedServants.has(recognizedCode(row)) && (scope === 'both' || modeOf(row) === scope) &&
+    row.values.some(value => value === null));
   if (savedScope !== scope) { savedScope = scope; save(); }
   for (const person of snapshot.individuals) {
     person.append = person.append.map(value => value === 0 ? 1 : value);
@@ -1149,8 +1158,15 @@ async function runCalculation(fromReview = false) {
     resultScope = scope;
     for (const row of result.resources)
       materials.set(row.id, row.name);
-    const notices = [skipped ? `名前が未確定の読み取り結果${skipped}件は集計外です。` : '', conflicts ? `所持数が食い違う素材${conflicts}件は反映していません。` : '', response.issues.length ? '取得できた強化データで計算しました。データを取得できなかった枠があります。' : ''];
-    setStatus('calculationStatus', notices.filter(Boolean).join(' '));
+    const notices = [
+      response.issues.length && !response.computedSlots ? '計算結果を表示できません。対象の強化データを確認してください。' :
+        response.issues.length ? `計算できた枠は ${response.computedSlots} / ${response.requestedSlots} 枠です。合計は計算済みの枠の分です。` : '',
+      skippedServants ? `名前が未確定のサーヴァントカード${skippedServants}件は集計外です。` : '',
+      missingItems ? `素材名が未確定の行${missingItems}件は所持数に反映していません。` : '',
+      conflicts ? `画像間で所持数が食い違う素材${conflicts}件は、保存値がある場合のみ所持数に反映しています。` : '',
+      hasUnreadLevels && response.computedSlots ? '未読の枠は保存値を使い、保存値がなければLv.1として計算しています。' : '',
+    ].filter(Boolean);
+    setStatus('calculationStatus', notices.join(' '), !!(response.issues.length || skippedServants || conflicts));
     if (view === 'results')
       renderResults();
   }
@@ -1178,9 +1194,17 @@ function renderResults() {
     root.replaceChildren(calculating ? node('p', '') : button('必要素材を計算', () => void runCalculation(), 'secondary'));
     return;
   }
+  const calculation = result;
+  const retry = el<HTMLButtonElement>('retryCalculation');
+  retry.textContent = calculation.issues.some(issue => issue.reason === 'missing-catalog') ? '再試行' : '再計算';
+  retry.hidden = false;
+  if (calculation.requestedSlots > 0 && !calculation.computedSlots) {
+    root.replaceChildren();
+    return;
+  }
   const stockOrder = (a: Result['resources'][number], b: Result['resources'][number]) =>
     Number(b.owned === null) - Number(a.owned === null) || materialOrder(a.background) - materialOrder(b.background);
-  const resources = result.resources.filter(isSkillMaterial).sort(stockOrder);
+  const resources = calculation.resources.filter(isSkillMaterial).sort(stockOrder);
   const visibleIds = new Set(resources.map(resource => resource.id));
   const metrics = node('div', '', 'metrics');
   const shortageMetric = node('strong'), unenteredMetric = node('strong');
@@ -1195,13 +1219,49 @@ function renderResults() {
     unenteredMetric.textContent = `所持数未入力 ${resources.filter(r => r.owned === null).length}種類`;
   };
   refreshStockMetrics();
-  const {qp} = result;
+  const {qp} = calculation;
   metrics.append(metric(shortageMetric), metric(unenteredMetric), metric(
     node('strong', qp.shortage === null ? `必要QP ${fmt(qp.required)}` : `不足QP ${fmt(qp.shortage)}`),
     qp.owned === null ? '所持QP未入力' : `必要 ${fmt(qp.required)} ／ 所持 ${fmt(qp.owned)}`,
   ));
   const panel = node('div', '', 'table-panel stock-panel');
   const stockRows = new Map<string, HTMLTableRowElement>();
+  const filters = node('div', '', 'result-filters');
+  const filterLabel = node('label', '', 'filter-check');
+  const filter = node('input');
+  filter.type = 'checkbox';
+  filter.checked = shortageOnly;
+  filterLabel.append(filter, '不足素材だけ表示');
+  const order = node('select');
+  order.append(new Option('素材順', 'material'), new Option('不足数が多い順', 'shortage'));
+  order.value = resultSort;
+  filters.append(filterLabel, labelled('並び順', order));
+  const filteredEmpty = node('p', '不足数が確定した素材はありません。', 'empty');
+  let stockTable: HTMLTableElement | undefined;
+  const refreshStockRows = () => {
+    if (!stockTable) return;
+    const body = stockTable.tBodies[0];
+    const ordered = [...resources].sort((a, b) =>
+      (resultSort === 'shortage' ? (b.shortage ?? -1) - (a.shortage ?? -1) : 0) || stockOrder(a, b));
+    let next = body.firstElementChild;
+    for (const resource of ordered) {
+      const row = stockRows.get(resource.id)!;
+      row.hidden = shortageOnly && !(resource.shortage && resource.shortage > 0);
+      if (row !== next) body.insertBefore(row, next);
+      next = row.nextElementSibling;
+    }
+    const empty = shortageOnly && !resources.some(resource => (resource.shortage ?? 0) > 0);
+    stockTable.hidden = empty;
+    filteredEmpty.hidden = !empty;
+  };
+  filter.onchange = () => {
+    shortageOnly = filter.checked;
+    refreshStockRows();
+  };
+  order.onchange = () => {
+    resultSort = order.value === 'shortage' ? 'shortage' : 'material';
+    refreshStockRows();
+  };
   const data = resources.map(r => {
     const input = node('input');
     input.className = 'resource-input';
@@ -1221,21 +1281,13 @@ function renderResults() {
     input.onchange = () => {
       try {
         const value = readNumber(input.value);
-        const resort = (r.owned === null) !== (value === null);
         plan.stock[r.id] = value;
         stockOverrides.add(r.id);
         r.owned = value;
         r.shortage = value === null ? null : Math.max(0, r.required - value);
         refreshShortage();
         refreshStockMetrics();
-        if (resort) {
-          resources.sort(stockOrder);
-          const row = stockRows.get(r.id)!;
-          const next = resources[resources.indexOf(r) + 1];
-          const before = next ? stockRows.get(next.id)! : null;
-          if (row.nextElementSibling !== before)
-            row.parentElement!.insertBefore(row, before);
-        }
+        refreshStockRows();
         save();
       }
       catch (error) {
@@ -1246,9 +1298,11 @@ function renderResults() {
     return [r.name, fmt(r.required), input, shortage];
   });
   if (data.length) {
-    const stockTable = table(['素材', '必要数', '所持数', '不足数'], data);
-    resources.forEach((resource, i) => stockRows.set(resource.id, stockTable.tBodies[0].rows[i]));
-    panel.append(stockTable);
+    stockTable = table(['素材', '必要数', '所持数', '不足数'], data);
+    const body = stockTable.tBodies[0];
+    resources.forEach((resource, i) => stockRows.set(resource.id, body.rows[i]));
+    panel.append(stockTable, filteredEmpty);
+    refreshStockRows();
   } else panel.append(node('p', 'この目標の計算結果に素材はありません。', 'empty'));
   const extra = node('div', '', 'result-details');
   const detail = (id: string, title: string, content: HTMLElement) => {
@@ -1259,13 +1313,18 @@ function renderResults() {
     return section;
   };
   const breakdown = node('ul', '', 'servant-breakdown');
-  for (const row of result.breakdown) {
+  const issuesByServant = new Map<string, number>();
+  for (const issue of calculation.issues)
+    issuesByServant.set(issue.collectionNo, (issuesByServant.get(issue.collectionNo) ?? 0) + 1);
+  for (const row of calculation.breakdown) {
     const card = node('li', '', 'servant-result');
     const head = node('div', '', 'servant-result-heading');
     const name = peopleLabels.get(row.collectionNo) ??
       (row.name ? servantDisplayName({id: row.collectionNo, name: row.name}) : 'サーヴァント名を確認');
-    head.append(node('h3', name),
-      ' · ', node('span', `${fmt(row.qp)} QP`));
+    head.append(node('h3', name));
+    const issues = issuesByServant.get(row.collectionNo) ?? 0;
+    if (!issues || row.qp !== 0 || row.items.length) head.append(' · ', node('span', `${fmt(row.qp)} QP`));
+    if (issues) head.append(' · ', node('span', `${issues}枠未計算`));
     card.append(head);
     const items = row.items.filter(item => visibleIds.has(item.id));
     if (items.length) {
@@ -1283,9 +1342,9 @@ function renderResults() {
     ...resources.map(r => [r.name, fmt(r.normalRequired), fmt(r.appendRequired)])]);
   extra.append(detail('modeBreakdown', '通常・アペンド別の内訳', byMode),
     detail('servantBreakdown', 'サーヴァント別の内訳', breakdown));
-  root.replaceChildren(node('p', `計算対象 ${scopeLabels[resultScope]}`, 'calculation-scope'), metrics, node('h2', '素材の内訳'), panel, extra);
-  el('retryCalculation').textContent = result.issues.some(issue => issue.reason === 'missing-catalog') ? '再試行' : '再計算';
-  el('retryCalculation').hidden = false;
+  root.replaceChildren(node('p', `計算対象 ${scopeLabels[resultScope]}`, 'calculation-scope'), metrics, node('h2', '素材の内訳'));
+  if (data.length) root.append(filters);
+  root.append(panel, extra);
 }
 picks.onchange = () => { const files = [...(picks.files ?? [])]; picks.value = ''; void importFiles(files, nextPickerReview); };
 on('pick', 'click', () => chooseFiles());

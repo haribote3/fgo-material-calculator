@@ -58,7 +58,7 @@
         </div>
         <p id="reviewUpdates" class="review-updates" role="status" hidden></p>
         <div id="reviewTable" class="table-panel"></div>
-        <p class="review-note">未開放のスキルはLv.1として計算します。</p>
+        <p class="review-note">未開放のスキルはLv.1として計算します。読み取れない枠は保存値を使い、保存値がない場合はLv.1とします。</p>
       </section>
       <section id="goals" class="view" aria-labelledby="goalsTitle" hidden>
         <div class="heading"><h1 id="goalsTitle">育成目標</h1></div>
@@ -126,6 +126,7 @@
     <hr>
     <h3>出典とライセンス</h3>
     <p>FGOスキル素材計算は非公式のツールです。</p>
+    <p>スクショはブラウザ内で処理します。強化データの取得時には、対象サーヴァントの図鑑番号をAtlas Academyに送ります。</p>
     <ul><li><a href="https://api.atlasacademy.io/export/JP/" target="_blank" rel="noreferrer">Atlas Academy の日本版データ</a> · <a href="https://atlasacademy.io/about-us/" target="_blank" rel="noreferrer">データ利用条件</a></li><li><a href="./license.txt">独自コードのMITライセンス</a> · <a href="./ocr-license.txt">日本語OCRのライセンス</a></li></ul>
   </dialog>
   <script type="module" src="./app.js"></script>

@@ -7,7 +7,7 @@ import { faceIconReference } from './workflow-images.js';
 const assetRoot = 'https://static.atlasacademy.io/JP/Faces/';
 const maxBytes = 4 * 1024 * 1024;
 type CachedFace = Pick<Reference, 'sourceSha256' | 'feature'> & { filename: string };
-export type FaceProgress = { finished: number; total: number; missing: number; people?: NamedEntry[]; partial?: Reference[] };
+export type FaceProgress = { finished: number; total: number; missing: number; people?: NamedEntry[] };
 
 async function download<T>(url: string | URL, signal: AbortSignal, read: (response: Response) => Promise<T>, init?: RequestInit) {
   signal.throwIfAborted();
@@ -109,13 +109,7 @@ export async function loadAtlasFaceGallery(progress: (value: FaceProgress) => vo
     const portraits = new Map(cached.filter(face => files.has(face.filename)).map(face => [face.filename, face]));
     const pending = [...files].filter(([filename]) => !portraits.has(filename));
     const status: FaceProgress = {finished:portraits.size, total:files.size, missing:0};
-    let nextPreview = 192;
-    const preview = () => {
-      if (portraits.size < nextPreview || status.total - status.finished < 192) return undefined;
-      nextPreview = portraits.size >= 960 ? Infinity : 960;
-      return galleryReferences(portraits, files);
-    };
-    progress({...status, people, partial:preview()});
+    progress({...status, people});
     const checkpoint: CachedFace[] = [];
     let failedBatches = 0;
     for (let offset = 0; offset < pending.length; offset += 6) {
@@ -139,7 +133,7 @@ export async function loadAtlasFaceGallery(progress: (value: FaceProgress) => vo
       if (checkpoint.length >= 48 || status.finished === status.total || unavailable) {
         if (db && checkpoint.length) await writeFaceCache(db, checkpoint).catch(() => {});
         checkpoint.length = 0;
-        progress({...status, partial:unavailable ? undefined : preview()});
+        progress({...status});
       }
       if (unavailable) break;
     }
