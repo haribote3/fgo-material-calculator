@@ -1,7 +1,7 @@
 import { emptyPlan, isSkillMaterial, materialOrder, type Individual, type Plan } from './material-core.js';
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
-import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, newServant, readWorkflow, saveWorkflow, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
+import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, highestSkillLevels, newServant, readWorkflow, saveWorkflow, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
 import { emptyLearning, faceIconReference, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Reading } from './workflow-images.js';
 import { reviewInWorker, smallReading } from './review-work.js';
 import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
@@ -89,6 +89,7 @@ let reviewKind: 'servant' | 'normal' | 'append' | 'items' = 'servant';
 const views = ['import', 'review', 'goals', 'results'];
 const allRows = () => [...captures.values()].flatMap(c => c.rows).filter(r => !excluded.has(r.key));
 const recognizedCode = (row: Reading) => row.code || row.suggestedCode || '';
+const firstNameCandidate = (row: Reading) => row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0];
 const picks = el<HTMLInputElement>('screenshots');
 const editor = el<HTMLDialogElement>('rowEditor');
 const settings = el<HTMLDialogElement>('preferences');
@@ -151,9 +152,10 @@ function queueReviewEdit(row: Reading) {
       for (const [i, reading] of output.pending.entries()) {
         const target = rows[i];
         if (target.verified || appliedRows.has(target) || excluded.has(target.key)) continue;
-        changed ||= target.code !== reading.code || target.count !== reading.count ||
+        const code = target.nameVerified ? target.code : reading.code;
+        changed ||= target.code !== code || target.count !== reading.count ||
           target.values.some((value, slot) => value !== reading.values[slot]);
-        target.code = reading.code;
+        target.code = code;
         target.count = reading.count;
         target.values = reading.values;
         if (target.screen === 'items' && reading.screen === 'items') {
@@ -161,10 +163,12 @@ function queueReviewEdit(row: Reading) {
           target.countCandidate = reading.countCandidate;
           target.glyphs = reading.glyphs;
         } else if (target.screen !== 'items' && reading.screen !== 'items') {
-          changed ||= target.suggestedCode !== reading.suggestedCode ||
-            (target.candidateIds ?? []).join() !== (reading.candidateIds ?? []).join();
-          target.candidateIds = reading.candidateIds;
-          target.suggestedCode = reading.suggestedCode;
+          if (!target.nameVerified) {
+            changed ||= target.suggestedCode !== reading.suggestedCode ||
+              (target.candidateIds ?? []).join() !== (reading.candidateIds ?? []).join();
+            target.candidateIds = reading.candidateIds;
+            target.suggestedCode = reading.suggestedCode;
+          }
           target.readLevels = reading.readLevels;
           target.outlineScreen = reading.outlineScreen;
         }
@@ -277,8 +281,8 @@ async function loadAtlasFaces() {
     renderFaceStatus();
   }
 }
-function matchAtlasFaces() {
-  if (!allRows().some(row => row.screen !== 'items' && row.portrait && !row.code && !row.verified)) return;
+function matchAtlasFaces(rows = allRows()) {
+  if (!rows.some(row => row.screen !== 'items' && row.portrait && !row.code && !row.verified)) return;
   if (atlasFaces.length) servantRefreshPending = true;
   else if (!atlasFacesStarted) void loadAtlasFaces();
 }
@@ -366,6 +370,7 @@ async function reconsider(c: Capture, screen: Screen) {
   finally {
     intake = false;
     renderCaptures();
+    refreshReadingView();
     matchAtlasFaces();
     void refreshLoadedServantNames();
   }
@@ -374,13 +379,11 @@ async function importFiles(files: File[], fromReview: boolean) {
   if (!ready || intake || !files.length)
     return;
   const status = fromReview ? 'reviewStatus' : 'intakeStatus';
-  if (files.length > 12) {
-    setStatus(status, '1回に12枚まで選択できます。「スクショを追加」で続けられます。', true);
-    return;
-  }
   intake = true;
   renderCaptures();
   el<HTMLButtonElement>('moreScreenshots').disabled = true;
+  el<HTMLButtonElement>('quickCalculate').disabled = true;
+  el<HTMLButtonElement>('calculate').disabled = true;
   const messages: string[] = [];
   let added = 0, duplicates = 0;
   try {
@@ -397,13 +400,12 @@ async function importFiles(files: File[], fromReview: boolean) {
         }
         const capture = await inspectScreenshot(file, sha, pack, undefined, true);
         captures.set(sha, capture);
-        matchAtlasFaces();
+        matchAtlasFaces(capture.rows);
         added++;
       }
       catch (error) {
         messages.push(`${file.name} · ${errorText(error)}`);
       }
-      renderCaptures();
     }
   }
   finally {
@@ -415,6 +417,8 @@ async function importFiles(files: File[], fromReview: boolean) {
     if (allRows().some(row => row.screen === 'items')) void readItemNames();
     if (view === 'review')
       showReview();
+    if (view === 'goals')
+      renderGoals();
     matchAtlasFaces();
     void refreshLoadedServantNames();
   }
@@ -441,16 +445,11 @@ function groupRows(rows: Reading[]) {
   }
   return [...result.values()];
 }
-function applicable<T>(rows: Reading[], value: (row: Reading) => T | null | undefined) {
-  const verified = rows.filter(r => r.verified && value(r) != null);
-  return (verified.length ? verified : rows).map(value).filter((v): v is T => v != null);
-}
-function combinedValues(rows: Reading[], mode: SkillMode) {
-  return Array.from({ length: slotCount[mode] }, (_, i) => { const values = applicable(rows, r => r.values[i]); return values.length ? Math.max(...values) : null; });
-}
 const levelText = (level: number | null) => level === null ? '未読' : level === 0 ? '－' : String(level);
 function stockCount(rows: Reading[]) {
-  const values = new Set(applicable(rows, r => r.count));
+  const known = rows.filter(row => row.count !== null);
+  const verified = known.filter(row => row.verified);
+  const values = new Set((verified.length ? verified : known).map(row => row.count));
   return values.size === 1 ? [...values][0] : null;
 }
 function table(headers: (string | HTMLElement)[], rows: (string | HTMLElement)[][], columns: string[] = []) {
@@ -678,20 +677,20 @@ function renderReview() {
   headers.push('状態');
   const rendered = groups.map(batch => {
     const code = recognizedCode(batch[0]);
-    const data = items ? stockCount(batch) : stats ? combinedValues(batch, reviewKind as SkillMode) : null;
+    const data = items ? stockCount(batch) : stats ? highestSkillLevels(batch, reviewKind as SkillMode) : null;
     const itemCandidates = new Set(batch.flatMap(row =>
       row.screen === 'items' && row.countCandidate !== undefined ? [row.countCandidate] : []));
     const missingName = !names.has(code);
     const missingValue = items ? data === null : Array.isArray(data) ? data.includes(null) :
       skillModes.some(mode => {
         const matching = batch.filter(row => modeOf(row) === mode);
-        return matching.length > 0 && combinedValues(matching, mode).includes(null);
+        return matching.length > 0 && highestSkillLevels(matching, mode).includes(null);
       });
     const uncertain = missingName || missingValue;
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' :
       batch.some(row => row.nameVerified) ? '名前確認済み' : batch.some(row => row.code) ? '読み取り済み' : '自動照合';
     const row = batch.find(entry => entry.verified || entry.nameVerified) ?? batch[0];
-    const candidate = row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0];
+    const candidate = firstNameCandidate(row);
     const candidateName = !code && candidate ? names.get(candidate) : undefined;
     const label = code ? nameOf(code, items) : candidateName ? `${candidateName}（候補）` : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
     const name = button(label, () => showEditor(batch, undefined, row), 'table-row-button');
@@ -699,13 +698,12 @@ function renderReview() {
     const identity = node('div', '', 'review-identity');
     const nameActions = node('div', '', 'review-name-actions');
     nameActions.append(name);
-    const confirmId = !items && code ? code : candidate;
-    const confirmLabel = confirmId && (!items || !code) ? names.get(confirmId) : undefined;
+    const confirmId = code || candidate;
+    const confirmLabel = confirmId ? names.get(confirmId) : undefined;
     if (confirmId && confirmLabel && !row.verified && !row.nameVerified) {
       const confirmName = button('名前を確定', () => {
         if (row.verified || row.nameVerified || excluded.has(row.key)) return;
-        const current = recognizedCode(row);
-        if (current && current !== confirmId) return;
+        if ((recognizedCode(row) || firstNameCandidate(row)) !== confirmId) return;
         appliedRows.delete(row);
         row.code = confirmId;
         row.suggestedCode = undefined;
@@ -749,7 +747,7 @@ function renderReview() {
   const custom = plan.individuals.some(s => [...s.normalTargets, ...s.appendTargets].some(v => v !== 10));
   const quick = el<HTMLButtonElement>('quickCalculate');
   quick.textContent = custom ? '設定した目標で計算' : 'Lv.10で計算';
-  quick.disabled = !ready || calculating || !rows.length && !plan.individuals.length;
+  quick.disabled = !ready || calculating || intake || !rows.length && !plan.individuals.length;
   syncScope();
 }
 let editorSubmit: ((event: SubmitEvent) => void) | undefined;
@@ -821,7 +819,13 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
         active.verified = true;
         active.count = count;
         if (active.screen === 'items') active.countCandidate = undefined;
-        active.values = skillFields.map(select => select.value === '' ? null : Number(select.value) as SkillLevel);
+        const values = skillFields.map(select => select.value === '' ? null : Number(select.value) as SkillLevel);
+        if (active.screen !== 'items') {
+          const previousCorrections = active.correctedLevels;
+          active.correctedLevels = values.map((value, i) => value !== null &&
+            (!!previousCorrections?.[i] || value !== active.values[i]));
+        }
+        active.values = values;
         if (!item)
           removedServants.delete(code);
         queueReviewEdit(active);
@@ -862,7 +866,7 @@ function renderGoals() {
   list.disabled = !selected;
   el<HTMLButtonElement>('removeServant').disabled = !selected;
   el<HTMLButtonElement>('bulkApply').disabled = !selected;
-  el<HTMLButtonElement>('calculate').disabled = !selected || calculating;
+  el<HTMLButtonElement>('calculate').disabled = !selected || calculating || intake;
   el<HTMLInputElement>('qp').value = String(plan.qp ?? '');
   const root = el('skillGoals'), person = people.find(p => p.collectionNo === selected);
   if (!person) {
@@ -929,8 +933,8 @@ function applyScreenshots(saveReadings = true) {
   const eligible = allRows().filter(row => row.screen === 'items' ? acceptedMaterial(row) : !removedServants.has(recognizedCode(row)));
   const rows = eligible.filter(r => r.code);
   const pendingGroups = new Set(rows.filter(r => !appliedRows.has(r)).map(r => `${r.screen === 'items' ? 'items' : modeOf(r)}:${r.code}`));
-  const readings: ReadingValues[] = rows.filter(r => r.screen !== 'items' && pendingGroups.has(`${modeOf(r)}:${r.code}`))
-    .map(r => ({ code: r.code, mode: modeOf(r), values: r.values, verified: r.verified }));
+  const readings = rows.flatMap(r => r.screen !== 'items' && pendingGroups.has(`${modeOf(r)}:${r.code}`)
+    ? [{code: r.code, mode: modeOf(r), values: r.values, corrected: r.correctedLevels}] : []);
   applySkillReadings(confirmedPlan, readings);
   const conflicts = new Set<string>();
   const identifiedStock = new Set<string>();
@@ -953,11 +957,8 @@ function applyScreenshots(saveReadings = true) {
   // wrongly identified servant or item in the saved plan.
   const snapshot = saveReadings ? structuredClone(confirmedPlan) : confirmedPlan;
   const automatic = eligible.filter(row => !row.code && row.suggestedCode && !appliedRows.has(row));
-  const identifiedSlots = new Set(rows.filter(row => row.screen !== 'items').flatMap(row =>
-    row.values.flatMap((value, i) => value === null ? [] : [`${modeOf(row)}:${row.code}:${i}`])));
   applySkillReadings(snapshot, automatic.filter(row => row.screen !== 'items').map(row => ({
-    code: recognizedCode(row), mode: modeOf(row), verified: false,
-    values: row.values.map((value, i) => identifiedSlots.has(`${modeOf(row)}:${recognizedCode(row)}:${i}`) ? null : value),
+    code: recognizedCode(row), mode: modeOf(row), values: row.values,
   })));
   for (const group of groupRows(automatic.filter(row => row.screen === 'items'))) {
     const code = recognizedCode(group[0]);
@@ -969,7 +970,7 @@ function applyScreenshots(saveReadings = true) {
   return {snapshot, skipped: eligible.filter(row => !recognizedCode(row)).length, conflicts: conflicts.size};
 }
 async function runCalculation(fromReview = false) {
-  if (!ready || calculating)
+  if (!ready || calculating || intake)
     return;
   if (materialAutoPass) {
     calculating = true;

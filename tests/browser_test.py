@@ -605,6 +605,8 @@ try:
                                    'coin':{'item':coin}},
             '/nice/JP/servant/137':{'id':137,'collectionNo':137,'name':'テスト137',
                                    'skillMaterials':normal,'appendSkillMaterials':append,'appendPassive':[]},
+            '/nice/JP/servant/139':{'id':139,'collectionNo':139,'name':'テスト139',
+                                   'skillMaterials':normal,'appendSkillMaterials':append,'appendPassive':[]},
         }
         api_calls=[]
         unexpected_external=[]
@@ -1103,6 +1105,38 @@ try:
         isolated.locator('#openReview').click()
         expect(isolated.locator('#reviewTable')).to_contain_text('テスト137',timeout=15000)
         print('PASS verified answers update already imported faces across tabs and persist for later imports')
+        def duplicate_grid(index):
+            block=b'tEXt'+f'test\0bulk screenshot {index}'.encode()
+            buffer=data[:-12]+struct.pack('>I',len(block)-4)+block+struct.pack('>I',zlib.crc32(block)&0xffffffff)+data[-12:]
+            return {'name':f'batch-{index}.png','mimeType':'image/png','buffer':buffer}
+        with isolated.expect_file_chooser() as bulk:
+            isolated.locator('#moreScreenshots').click()
+        bulk.value.set_files([duplicate_grid(index) for index in range(14)])
+        expect(isolated.locator('#reviewStatus')).to_contain_text('14枚を追加',timeout=60000)
+        expect(isolated.locator('#captures article')).to_have_count(15)
+        duplicate_servant=isolated.locator('#reviewTable tbody tr').filter(has=isolated.locator('.table-row-button',has_text='テスト137'))
+        expect(duplicate_servant).to_have_count(1)
+        expect(duplicate_servant.locator('.read-levels')).to_have_text('101010')
+        duplicate_servant.locator('.table-row-button').click()
+        isolated.get_by_label('通常スキル 3',exact=True).select_option('1')
+        isolated.get_by_role('button',name='この内容で確定').click()
+        expect(duplicate_servant.locator('.read-levels')).to_have_text('101010')
+        isolated.locator('a[data-view="goals"]').click()
+        isolated.locator('#goalServant').select_option('137')
+        expect(isolated.get_by_label('通常スキル 3 現在')).to_have_value('10')
+        isolated.locator('#calculate').click()
+        expect(isolated.locator('#resultData li').filter(has_text='テスト137')).to_have_text('テスト137 · 0 QP')
+        isolated.locator('a[data-view="review"]').click()
+        print('PASS 14 screenshots in one batch and maximum duplicate skill levels in review and calculation')
+        with isolated.expect_file_chooser() as append_image:
+            isolated.locator('#moreScreenshots').click()
+        append_image.value.set_files({'name':'append-name.png','mimeType':'image/png','buffer':base64.b64decode(locked_grid)})
+        expect(isolated.locator('#reviewStatus')).to_contain_text('1枚を追加')
+        isolated.locator('#reviewTabs button[data-kind="append"]').click()
+        append_name=isolated.get_by_role('button',name='「テスト139」で名前を確定')
+        append_name.click()
+        expect(isolated.locator('#rowEditor')).to_be_hidden()
+        expect(append_name).to_have_count(0)
         mixed_items=isolated.evaluate("""async encoded => {
             const image = new Image();
             image.src = 'data:image/png;base64,' + encoded;
@@ -1281,6 +1315,13 @@ try:
         fallback_app.locator('#reviewTabs button[data-kind="servant"]').click()
         expect(confirm_name).to_have_count(0)
         expect(fallback_app.locator('#reviewTable .table-row-button').filter(has_text='弓 カタログの名前')).to_have_count(1)
+        fallback_app.locator('#reviewTabs button[data-kind="items"]').click()
+        confirm_material=fallback_app.get_by_role('button',name='「架空の素材」で名前を確定')
+        confirm_material.click()
+        expect(fallback_app.locator('#rowEditor')).to_be_hidden()
+        expect(confirm_material).to_have_count(0)
+        expect(item_rows.last).to_contain_text('名前確認済み')
+        expect(item_rows.last.locator('td').nth(1)).to_have_text('98')
         fallback_workflow.close()
         print('PASS Atlas matches calculate without selecting a name, even with the name API unavailable')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls

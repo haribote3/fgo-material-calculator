@@ -65,8 +65,14 @@ export type ReadingValues = {
   code: string;
   mode: SkillMode;
   values: Level[];
-  verified: boolean;
+  corrected?: boolean[];
 };
+export function highestSkillLevels(rows: readonly Pick<ReadingValues, 'values'>[], mode: SkillMode) {
+  return Array.from({length: slotCount[mode]}, (_, index) => rows.reduce<Level>((highest, row) => {
+    const value = row.values[index];
+    return value == null ? highest : Math.max(highest ?? 0, value);
+  }, null));
+}
 export function applySkillReadings(plan: Plan, readings: ReadingValues[]) {
   const grouped = new Map<string, ReadingValues[]>();
   for (const row of readings) {
@@ -79,14 +85,14 @@ export function applySkillReadings(plan: Plan, readings: ReadingValues[]) {
     const { code, mode } = batch[0];
     const prior = plan.individuals.find(person => person.collectionNo === code);
     const person = prior ?? newServant(code);
+    const observed = highestSkillLevels(batch, mode);
     person[mode] = person[mode].map((level, i) => {
-      const verified = batch.filter(row => row.verified && row.values[i] !== null && row.values[i] !== undefined);
-      if (mode === 'append') {
-        const observed = (verified.length ? verified : batch).flatMap(row => row.values[i] ?? []);
-        const previous = !verified.length && (level ?? 1) > 1 ? level ?? 1 : 0;
-        return observed.length ? Math.max(previous, ...observed) : level;
-      }
-      return Math.max(verified.length ? 1 : level || 1, ...(verified.length ? verified : batch).map(row => row.values[i] || 1));
+      const read = observed[i];
+      if (read === null) return mode === 'normal' ? level || 1 : level;
+      const minimum = mode === 'normal' ? 1 : 0;
+      const corrected = batch.some(row => row.corrected?.[i] && row.values[i] != null);
+      const previous = corrected || mode === 'append' && (level ?? 1) <= 1 ? minimum : level ?? minimum;
+      return Math.max(minimum, previous, read);
     });
     if (!prior)
       plan.individuals.push(person);

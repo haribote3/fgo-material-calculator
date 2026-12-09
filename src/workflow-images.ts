@@ -37,6 +37,7 @@ export type Reading = {
 } | {
   screen: SkillScreen;
   portrait?: PortraitFeatures;
+  correctedLevels?: boolean[];
   candidateIds?: string[];
   atlasAnchor?: string;
   atlasNear?: string;
