@@ -59,8 +59,8 @@ test('material scope follows Atlas usage and keeps pieces and monuments', () => 
 
 test('an exact OCR name can resolve close icon candidates without promoting a disagreement', () => {
   const feature = value => ({hash:'0'.repeat(64), rgb:Array(192).fill(value)});
-  const visual = matchMaterialIcon(feature(70), [
-    {id:'6001', feature:feature(69)}, {id:'6002', feature:feature(72)}, {id:'6103', feature:feature(160)},
+  const visual = matchMaterialIcon({base:feature(70)}, [
+    {id:'6001', base:feature(69)}, {id:'6002', base:feature(72)}, {id:'6103', base:feature(160)},
   ]);
   assert.deepEqual(visual, {id:'', candidates:['6001','6002']});
   assert.deepEqual(combineMaterialNames(visual.candidates, {ids:['6002'], exact:true}),
@@ -68,6 +68,18 @@ test('an exact OCR name can resolve close icon candidates without promoting a di
   assert.equal(combineMaterialNames(visual.candidates, {ids:['6103'], exact:true}).id, '');
   assert.equal(combineMaterialNames(visual.candidates, {ids:['6001'], exact:false}).id, '');
   assert.equal(combineMaterialNames(visual.candidates, {ids:['6001','6002'], exact:true}).id, '');
+});
+
+test('tighter icon crops confirm only a single original candidate with two agreeing views', () => {
+  const feature = value => ({hash:'0'.repeat(64), rgb:Array(192).fill(value)});
+  const references = [
+    {id:'6001', base:feature(60), aligned:[feature(80),feature(84),feature(90)]},
+    {id:'6002', base:feature(154), aligned:[feature(140),feature(145),feature(147)]},
+  ];
+  const base = feature(100);
+  assert.deepEqual(matchMaterialIcon({base},references), {id:'', candidates:['6001']});
+  assert.equal(matchMaterialIcon({base, aligned:[feature(84),feature(90),feature(89)]}, references).id, '6001');
+  assert.equal(matchMaterialIcon({base, aligned:[feature(84),feature(145),feature(147)]}, references).id, '');
 });
 
 test('Atlas face names resolve an ascension icon to a unique Japanese collection number', () => {

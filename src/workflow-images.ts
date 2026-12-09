@@ -5,7 +5,7 @@ import { alignedPortraitRegions, atlasPortraitRegion, FACE_VARIANT_PREFIX, empty
 import { addOutlineExamples, emptyOutlinePack, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
 import { emptyTemplates, extractCountGlyphs, MAX_COUNT_TEMPLATES, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
 import { numberGlyphAlternatives } from './item-number.js';
-import { materialIconFeature } from './atlas-material-icons.js';
+import { materialIconFeatures, type MaterialIconFeatures } from './atlas-material-icons.js';
 import { slotCount, type SkillMode } from './workflow-data.js';
 import type { SkillLevel } from './skill-core.js';
 type SkillScreen = Exclude<Screen, 'items'>;
@@ -25,7 +25,7 @@ export type Reading = {
 } & ({
   screen: 'items';
   icon?: Feature;
-  atlasIcon?: Feature;
+  atlasIcon?: MaterialIconFeatures;
   glyphs?: Glyph[];
   numberOptions?: Glyph[][];
   countCandidate?: number;
@@ -230,9 +230,11 @@ function itemMatch(query: Feature, references: Reference[]) {
   return top && top[1] <= .13 && (!next || next[1] - top[1] >= .035) ? top[0] : '';
 }
 let countFontExamples: TemplatePack | undefined;
-function genericCountTemplates() {
-  if (countFontExamples)
-    return countFontExamples;
+let wideCountFontExamples: TemplatePack | undefined;
+function genericCountTemplates(wide = false): TemplatePack {
+  const cached = wide ? wideCountFontExamples : countFontExamples;
+  if (cached) return cached;
+  const base = wide ? genericCountTemplates() : emptyTemplates();
   const ctx = glyphCanvas(229, 30);
   const templates: TemplatePack['templates'] = [];
   const paint = () => {
@@ -245,13 +247,19 @@ function genericCountTemplates() {
       templates.push(...trainCount(extractCountGlyphs(ctx.getImageData(0, 0, 229, 30).data), label, '0'.repeat(64)));
     } catch { /* Font rasterization can produce a glyph that the segmenter rejects. */ }
   };
-  for (const font of ['24px Arial', '25px Arial', '26px Arial', 'bold 25px Arial', '25px sans-serif']) {
+  const fonts = wide ? ['24px Georgia', '26px Georgia', 'bold 25px Georgia', '25px Verdana', 'bold 25px Verdana'] :
+    ['24px Arial', '25px Arial', '26px Arial', 'bold 25px Arial', '25px sans-serif'];
+  for (const font of fonts) {
     ctx.font = font;
     for (const label of ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '1,234']) {
       paint();
       ctx.fillText(label, 12, 22);
       collect(label);
     }
+  }
+  if (wide) {
+    wideCountFontExamples = mergeTemplates(base, templates);
+    return wideCountFontExamples;
   }
   // Include a footless one, found in many fonts used by game interfaces.
   for (const weight of [2.2, 2.8, 3.4]) {
@@ -267,8 +275,16 @@ function genericCountTemplates() {
     ctx.stroke();
     collect('1');
   }
-  countFontExamples = mergeTemplates(emptyTemplates(), templates);
+  countFontExamples = mergeTemplates(base, templates);
   return countFontExamples;
+}
+
+function fillMissingCountTemplates(pack: TemplatePack, wide = false) {
+  if (!templateCoverage(pack).length) return pack;
+  const fallback = genericCountTemplates(wide);
+  const recent = {...pack, templates: pack.templates.slice(-(MAX_COUNT_TEMPLATES - fallback.templates.length))};
+  const missing = templateCoverage(recent);
+  return mergeTemplates(recent, fallback.templates.filter(template => missing.includes(template.char)));
 }
 let skillFontExamples: OutlinePack['examples'] | undefined;
 function genericSkillTemplates() {
@@ -406,26 +422,34 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     row.code ||= confirmedReference(row, row.icon, pack.items) || itemMatch(row.icon, pack.items);
     const options = row.numberOptions ?? [];
     if (!options.length) return;
-    const fallback = genericCountTemplates();
-    let templates = pack.counts;
-    if (templateCoverage(templates).length) {
-      const room = MAX_COUNT_TEMPLATES - fallback.templates.length;
-      templates = {...templates, templates: templates.templates.slice(-room)};
-      const missing = templateCoverage(templates);
-      templates = mergeTemplates(templates, fallback.templates.filter(t => missing.includes(t.char)));
-    }
+    const templates = fillMissingCountTemplates(pack.counts);
     if (templateCoverage(templates).length) return;
-    const passes = options.map(glyphs => ({glyphs, result: recognizeCount(glyphs, templates)}));
-    const reliable = passes.filter(({result}) => !result.warnings.length && result.candidate !== null);
-    const values = new Set(reliable.map(({result}) => result.candidate!));
+    const read = (pack: TemplatePack) => options.map(glyphs => ({glyphs, result: recognizeCount(glyphs, pack)}));
+    const isReliable = ({result}: ReturnType<typeof read>[number]) => !result.warnings.length && result.candidate !== null;
+    const passes = read(templates);
+    const reliable = passes.filter(isReliable);
+    const values = new Set(reliable.map(({result}) => result.candidate));
     row.count = null;
     row.countCandidate = undefined;
+    if (values.size > 1) return;
     if (values.size === 1) {
       row.countCandidate = reliable[0].result.candidate!;
       row.glyphs = reliable[0].glyphs;
       if (reliable.length >= 2) row.count = row.countCandidate;
     }
-
+    if (row.count === null && templateCoverage(pack.counts).length) {
+      const secondPass = read(fillMissingCountTemplates(pack.counts, true)).filter(isReliable);
+      const retry = secondPass[0];
+      // Only use wide digit examples when two masks agree and support the original reading.
+      if (retry && secondPass.length >= 2 &&
+          secondPass.every(({result}) => result.candidate === retry.result.candidate) &&
+          passes.some(({result}) => result.candidate === retry.result.candidate) &&
+          (row.countCandidate === undefined ? passes.every(({result}) => result.candidate === null ||
+            result.candidate === retry.result.candidate) : row.countCandidate === retry.result.candidate)) {
+        row.count = row.countCandidate = retry.result.candidate!;
+        row.glyphs = retry.glyphs;
+      }
+    }
   }
   else if (row.screen !== 'items' && row.portrait) {
     suggestServantIdentity(row, pack, partialAtlas);
@@ -497,7 +521,7 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
         reading = {...entry, screen, values: [], icon: localImageFeature(icon)};
         if (showLevelPreview) {
           reading.iconPreview = icon.toDataURL('image/jpeg', .8);
-          reading.atlasIcon = materialIconFeature(icon);
+          reading.atlasIcon = materialIconFeatures(icon);
         }
         const name = original({...regions.name, y: regions.name.y + 1, h: regions.name.h - 7});
         reading.namePreview = itemNamePreview(bitmap, name);

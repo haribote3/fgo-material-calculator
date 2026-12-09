@@ -4,19 +4,24 @@ import type { NamedEntry } from './workflow-data.js';
 
 const inventoryTypes = new Set(['stone', 'mana', 'stoneFragments', 'anonymous', 'rarePri', 'purePri',
   'revivalItem', 'apRecover', 'apAdd', 'tradeAp', 'gachaTicket', 'purePriShopReset', 'tdLvUp']);
-type MaterialIcon = { id: string; feature: Feature };
+export type MaterialIconFeatures = { base: Feature; aligned?: readonly Feature[] };
+type MaterialIcon = MaterialIconFeatures & { id: string };
 export type MaterialIconMatch = { id: string; candidates: string[] };
 
-export function materialIconFeature(image: HTMLCanvasElement | ImageBitmap, atlas = false) {
+const screenshotCrops = [[.08, .08, .84, .74], [.16, .16, .68, .64], [.20, .20, .60, .56], [.18, .14, .64, .63]];
+const atlasCrops = [[.10, .10, .80, .71], [.18, .18, .64, .61], [.22, .22, .56, .53], [.19, .18, .62, .60]];
+
+export function materialIconFeatures(image: HTMLCanvasElement | ImageBitmap, atlas = false): MaterialIconFeatures {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 32;
   const ctx = canvas.getContext('2d')!;
-  // Keep the artwork and class mark while removing the frame and the bottom label.
-  const [inset, bottom] = atlas ? [.10, .19] : [.08, .18];
   const {width, height} = image;
-  ctx.drawImage(image, width * inset, height * inset, width * (1 - 2 * inset),
-    height * (1 - inset - bottom), 0, 0, 32, 32);
-  return feature32(ctx.getImageData(0, 0, 32, 32).data);
+  const [base, ...aligned] = (atlas ? atlasCrops : screenshotCrops).map(([x, y, w, h]) => {
+    ctx.clearRect(0, 0, 32, 32);
+    ctx.drawImage(image, width * x, height * y, width * w, height * h, 0, 0, 32, 32);
+    return feature32(ctx.getImageData(0, 0, 32, 32).data);
+  });
+  return {base, aligned};
 }
 
 async function fetchIcon(url: string) {
@@ -32,7 +37,7 @@ async function fetchIcon(url: string) {
     if (blob.size > maxBytes) return;
     const bitmap = await createImageBitmap(blob);
     try {
-      return materialIconFeature(bitmap, true);
+      return materialIconFeatures(bitmap, true);
     } finally {
       bitmap.close();
     }
@@ -52,8 +57,8 @@ export async function loadMaterialIcons(entries: NamedEntry[]) {
   const loadNext = async () => {
     while (cursor < icons.length && failed < 12) {
       const entry = icons[cursor++];
-      const feature = await fetchIcon(entry.icon!);
-      if (feature) references.push({id: entry.id, feature});
+      const features = await fetchIcon(entry.icon!);
+      if (features) references.push({id: entry.id, ...features});
       else failed++;
     }
   };
@@ -61,15 +66,36 @@ export async function loadMaterialIcons(entries: NamedEntry[]) {
   return references;
 }
 
-export function matchMaterialIcon(feature: Feature, references: MaterialIcon[]): MaterialIconMatch {
-  const matches = references.map(ref => {
-    const {hashDistance, colorDistance} = featureDistances(feature, ref.feature);
-    return {id: ref.id, distance: .15 * hashDistance / 63 + .85 * colorDistance};
-  }).sort((a, b) => a.distance - b.distance || Number(a.id) - Number(b.id));
+function iconDistance(a: Feature, b: Feature) {
+  const {hashDistance, colorDistance} = featureDistances(a, b);
+  return .15 * hashDistance / 63 + .85 * colorDistance;
+}
+
+function confirmsAlignedIcon(icon: MaterialIconFeatures, id: string, references: MaterialIcon[]) {
+  const expected = references.find(ref => ref.id === id)?.aligned;
+  if (!expected || !icon.aligned || icon.aligned.length !== expected.length ||
+      references.some(ref => ref.aligned?.length !== expected.length)) return false;
+  let support = 0, closest = Infinity;
+  for (const [index, query] of icon.aligned.entries()) {
+    const score = iconDistance(query, expected[index]);
+    if (score > .16 || references.some(ref => ref.id !== id && iconDistance(query, ref.aligned![index]) - score < .04))
+      continue;
+    closest = Math.min(closest, score);
+    support++;
+  }
+  // The original crop must have a single candidate. At least two smaller crops must agree
+  // with it and clearly separate it from other items.
+  return support >= 2 && closest <= .135;
+}
+
+export function matchMaterialIcon(icon: MaterialIconFeatures, references: MaterialIcon[]): MaterialIconMatch {
+  const matches = references.map(ref => ({id: ref.id, distance: iconDistance(icon.base, ref.base)}))
+    .sort((a, b) => a.distance - b.distance || Number(a.id) - Number(b.id));
   const [first, second] = matches;
   if (!first) return {id: '', candidates: []};
   const reliable = first.distance <= .115 && (second?.distance ?? Infinity) - first.distance >= .008;
   const candidates = matches.filter(match => match.distance <= .16 && match.distance - first.distance <= .018)
     .slice(0, 3).map(match => match.id);
-  return {id: reliable ? first.id : '', candidates};
+  const corroborated = !reliable && candidates.length === 1 && confirmsAlignedIcon(icon, first.id, references);
+  return {id: reliable || corroborated ? first.id : '', candidates};
 }
