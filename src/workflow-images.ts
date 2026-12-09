@@ -1,7 +1,7 @@
 import { CONFIG, detectScreenLayout, H, W, type Screen } from './layout-core.js';
 import { addLocalReference, imageDigest, localImageFeature } from './local-references.js';
 import { featureDistances, isId, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
-import { atlasPortraitRegion, FACE_VARIANT_PREFIX, emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
+import { alignedPortraitRegions, atlasPortraitRegion, FACE_VARIANT_PREFIX, emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
 import { addOutlineExamples, emptyOutlinePack, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
 import { emptyTemplates, extractCountGlyphs, MAX_COUNT_TEMPLATES, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
 import { numberGlyphAlternatives } from './item-number.js';
@@ -39,6 +39,7 @@ export type Reading = {
   candidateIds?: string[];
   atlasAnchor?: string;
   atlasNear?: string;
+  atlasClosest?: string;
   outline?: Outline;
   outlineScreen?: SkillScreen;
   readLevels?: (SkillLevel | null)[];
@@ -378,14 +379,17 @@ export function suggestServantIdentity(row: Reading, pack: Learning, partialAtla
     row.suggestedCode = undefined;
     row.atlasAnchor = undefined;
     row.atlasNear = undefined;
+    row.atlasClosest = undefined;
     row.candidateIds = [known];
     return;
   }
-  const {id, candidates, suggestedCode, atlasAnchor, atlasNear} = suggestServant(row.portrait, savedServantReferences(pack), partialAtlas);
+  const {id, candidates, suggestedCode, atlasAnchor, atlasNear, atlasClosest} =
+    suggestServant(row.portrait, savedServantReferences(pack), partialAtlas);
   row.code = id;
   row.suggestedCode = suggestedCode;
   row.atlasAnchor = atlasAnchor;
   row.atlasNear = atlasNear;
+  row.atlasClosest = atlasClosest;
   row.candidateIds = candidates;
 }
 
@@ -528,6 +532,7 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
           x: card.x + Math.round(card.w * left), y: card.y + Math.round(card.h * top),
           w: Math.round(card.w * width), h: Math.round(card.h * height),
         }))];
+        portrait.alignedRegions = alignedPortraitRegions(card, screen === 'normal').map(feature);
         const {w, h} = CONFIG[screen];
         const cardContext = crop(ctx.canvas, card, w, h).getContext('2d')!;
         reading = {...entry, screen, portrait, values: Array(slotCount[skillMode(screen)]).fill(null),

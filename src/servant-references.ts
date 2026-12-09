@@ -1,12 +1,15 @@
 import { addLocalReference } from './local-references.js';
+import { distance } from './core.js';
 import { featureDistances, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
 
 export type PortraitFeatures = {
   centered: Feature; legacy: Feature; exchange?: readonly Feature[]; iconRegions?: readonly Feature[]; classEmblem?: Feature;
+  alignedRegions?: readonly Feature[];
 };
 export type ServantReferences = { schemaVersion: 2; kind: 'servant'; centered: Reference[]; legacy: Reference[] };
 export type ServantCandidate = { id: string; distance: number };
-type ServantSuggestion = { id: string; candidates: string[]; suggestedCode?: string; atlasAnchor?: string; atlasNear?: string };
+type ServantSuggestion = { id: string; candidates: string[]; suggestedCode?: string; atlasAnchor?: string;
+  atlasNear?: string; atlasClosest?: string };
 export const FACE_VARIANT_PREFIX = 'face-icon:';
 export const ATLAS_PILOT_VARIANT_PREFIX = 'atlas-face:';
 
@@ -31,6 +34,16 @@ export function exchangePortraitRegions(card: Rect): Rect[] {
 export function atlasPortraitRegion(size: number): Rect {
   const x = Math.round(size * .13), y = Math.round(size * .22);
   return { x, y, w: Math.round(size * .87) - x, h: Math.round(size * .50) - y };
+}
+
+export function alignedPortraitRegions(card: Rect, normal: boolean): Rect[] {
+  const eyeBand = [.16, .22, .68, .25];
+  // A second framing checks the eye band without the card's level and status lettering.
+  const alternate = normal ? [.13, .21, .74, .27] : [.16, .24, .68, .22];
+  return [eyeBand, alternate].map(([left, top, width, height]) => ({
+    x: card.x + Math.round(card.w * left), y: card.y + Math.round(card.h * top),
+    w: Math.round(card.w * width), h: Math.round(card.h * height),
+  }));
 }
 
 export function validateServantReferences(input: unknown): ServantReferences {
@@ -84,6 +97,25 @@ export function rankAtlasFaces(features: PortraitFeatures, faces: Reference[]) {
   return rank(features.iconRegions ?? [features.centered], faces, .35, .22);
 }
 
+function eyeBandDistance(query: Feature, ref: Feature) {
+  let difference = 0;
+  for (let y = 1; y <= 5; y++) for (let x = 1; x <= 6; x++) {
+    const i = (y * 8 + x) * 3;
+    difference += Math.abs(query.rgb[i] - ref.rgb[i]) + Math.abs(query.rgb[i + 1] - ref.rgb[i + 1]) +
+      Math.abs(query.rgb[i + 2] - ref.rgb[i + 2]);
+  }
+  return .18 * distance(query.hash, ref.hash) / 63 + .82 * difference / (5 * 6 * 3 * 255);
+}
+
+export function confirmsAlignedFace(features: PortraitFeatures, expected: Reference[], competitors: Reference[]) {
+  if (features.alignedRegions?.length !== 2 || !expected.length) return false;
+  return features.alignedRegions.every(crop => {
+    const best = Math.min(...expected.map(ref => eyeBandDistance(crop, ref.feature)));
+    return best <= .115 &&
+      !competitors.some(ref => ref.id !== expected[0].id && eyeBandDistance(crop, ref.feature) - best < .035);
+  });
+}
+
 export function suggestServant(features: PortraitFeatures, pack: ServantReferences, partialAtlas = false): ServantSuggestion {
   const {rgb} = features.centered;
   const hasDetail = rgb.some((value, i) => Math.abs(value - rgb[i % 3]) > 12);
@@ -127,7 +159,12 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
         return {id, candidates, suggestedCode: best.id,
           ...(best.distance <= .11 && next && next.distance - best.distance >= .05 ? {atlasAnchor: best.id} : {})};
     }
-    if (best && best.distance <= cutoff) return {id, candidates, atlasNear: best.id};
+    if (best) {
+      const atlasNear = best.distance <= cutoff ? best.id : undefined;
+      const atlasClosest = features.alignedRegions && best.distance <= .18 ? best.id : undefined;
+      if (atlasNear || atlasClosest) return {id, candidates,
+        ...(atlasNear ? {atlasNear} : {}), ...(atlasClosest ? {atlasClosest} : {})};
+    }
   }
   return {id, candidates};
 }

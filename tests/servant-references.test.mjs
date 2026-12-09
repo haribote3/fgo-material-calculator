@@ -3,7 +3,7 @@ import test from 'node:test';
 import {emptyLearning, suggestReading, suggestServantIdentity} from '../dist/workflow-images.js';
 import {runReviewWork} from '../dist/review-work.js';
 import {
-  atlasPortraitRegion, emptyServantReferences, exchangePortraitRegions, portraitRegion, rankServantReferences,
+  alignedPortraitRegions, atlasPortraitRegion, confirmsAlignedFace, emptyServantReferences, exchangePortraitRegions, portraitRegion, rankServantReferences,
   ATLAS_PILOT_VARIANT_PREFIX, FACE_VARIANT_PREFIX, mergeServantReferences, registerServantReference, suggestServant,
   validateServantReferences,
 } from '../dist/servant-references.js';
@@ -16,6 +16,17 @@ const close = feature(2, 22), query = { centered: feature(0, 20), legacy: featur
 test('face crop avoids card headings, status and outside margins on both layouts', () => {
   assert.deepEqual(portraitRegion({ x: 211, y: 185, w: 116, h: 128 }), { x: 228, y: 213, w: 83, h: 30 });
   assert.deepEqual(portraitRegion({ x: 232, y: 186, w: 122, h: 134 }), { x: 250, y: 215, w: 87, h: 32 });
+});
+
+test('aligned eye crops require the same Atlas match in both views and a clear lead', () => {
+  const bank = [ref('1', 'first', feature(0, 60)), ref('2', 'second', feature(8, 100))];
+  const strong = {...query, alignedRegions:[feature(1, 60), feature(1, 70)]};
+  assert.equal(confirmsAlignedFace(strong, [bank[0]], bank), true);
+  assert.equal(confirmsAlignedFace({...strong, alignedRegions:[feature(1, 60), feature(8, 98)]}, [bank[0]], bank), false);
+  const nearby = ref('3', 'lookalike', feature(1, 62));
+  assert.equal(confirmsAlignedFace(strong, [bank[0]], [...bank, nearby]), false);
+  assert.notDeepEqual(alignedPortraitRegions({x:10,y:20,w:116,h:128}, true),
+    alignedPortraitRegions({x:10,y:20,w:116,h:128}, false));
 });
 
 test('face matching groups variants by figure number and drops distant matches', () => {
