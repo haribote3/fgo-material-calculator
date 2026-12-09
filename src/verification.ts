@@ -1,7 +1,7 @@
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
 import { emptyServantReferences, validateServantReferences } from './servant-references.js';
-import { materialNameCandidates, startMaterialNameOcr } from './material-name-ocr.js';
+import { materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import { AtlasData, readWorkflow } from './workflow-data.js';
 import { emptyLearning, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Learning } from './workflow-images.js';
 import { applyVerifiedLearning, learnVerifiedCapture, parseRecognitionExamples, readVerifiedLearning } from './verification-learning.js';
@@ -597,14 +597,13 @@ async function readMaterialNames() {
     el('auditMaterials').replaceChildren(...[...materialChoiceLabels.values()].map(label => new Option(label, label)));
     refreshNames();
     if (pending.length) {
-      const matchName = materialNameCandidates(items);
+      const matchName = materialNameMatches(items);
       inform('画像から素材名を読み取っています…');
       worker = await startMaterialNameOcr();
       while (pending.length) {
         const firstVisible = pending.findIndex(row => row.sha === selected.value);
         const [row] = pending.splice(Math.max(0, firstVisible), 1);
-        const {data} = await worker.recognize(row.namePreview!);
-        row.materialCandidateIds = matchName(data.text, data.confidence, row.icon);
+        row.materialCandidateIds = (await readMaterialName(worker, row.namePreview!, matchName, row.icon)).ids;
         scannedMaterialNames.add(row);
         if (visibleNames.has(row)) {
           visibleNames.get(row)?.();

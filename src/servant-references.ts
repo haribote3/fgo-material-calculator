@@ -83,8 +83,9 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
 
   const confirmed = pack.centered.filter(ref => !ref.variant.startsWith(FACE_VARIANT_PREFIX));
   const icons = pack.centered.filter(ref => ref.variant.startsWith(FACE_VARIANT_PREFIX));
-  const centered = rank([features.centered], confirmed, .45, .19);
-  const adjusted = features.exchange?.length ? rank(features.exchange, confirmed, .45, .19) : [];
+  // The margin uses nearby alternatives even when they are too far away to show as candidates.
+  const centered = rank([features.centered], confirmed, .45, .24);
+  const adjusted = features.exchange?.length ? rank(features.exchange, confirmed, .45, .24) : [];
   const [icon, otherIcon] = rank(features.iconRegions ?? [features.centered], icons, .45, .26);
   const gallery = icon && icon.distance <= .213 && (!otherIcon || otherIcon.distance - icon.distance >= .018)
     ? [icon] : [];
@@ -94,11 +95,18 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
     bestById.set(id, Math.min(distance, bestById.get(id) ?? Infinity));
   }
   const sorted = [...bestById].sort(([id1, a], [id2, b]) => a - b || Number(id1) - Number(id2));
-  const candidates = sorted.slice(0, 3).map(([id]) => id);
   const first = centered[0];
   // Shifted and legacy crops suggest alternatives. Automatic assignment needs a clear centered match.
   const competitor = sorted.find(([id]) => id !== first?.id)?.[1] ?? Infinity;
   const id = first && first.distance <= .12 && competitor - first.distance >= .035 ? first.id : '';
+  const explicit = new Set([...legacy, ...gallery].map(candidate => candidate.id));
+  const candidates = sorted.filter(([candidate, distance]) => {
+    if (candidate === id || explicit.has(candidate) || distance <= .155) return true;
+    const gap = (sorted.find(([other]) => candidate !== other)?.[1] ?? 1) - distance;
+    const aligned = centered.some(entry => entry.id === candidate) && adjusted.some(entry => entry.id === candidate);
+    // Show a weaker match only when it has a clear lead or both crops support it.
+    return distance <= .185 && (gap >= .05 || aligned && gap >= .035);
+  }).slice(0, 3).map(([candidate]) => candidate);
   return {id, candidates};
 }
 

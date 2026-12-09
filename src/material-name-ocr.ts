@@ -37,29 +37,53 @@ function oneEdit(left: string, right: string) {
   return edits + (a.length - i) + (b.length - j) === 1;
 }
 
-export function materialNameCandidates(entries: NamedEntry[]) {
+export function materialNameMatches(entries: NamedEntry[]) {
   const searchable = entries.map(entry => ({id: entry.id, name: normalize(entry.name)}));
+  const noMatch = {ids: [] as string[], exact: false};
   return (text: string, confidence: number, icon?: Feature) => {
     const query = normalize(text);
-    if (Array.from(query).length < 2 || confidence < 45) return [];
+    if (Array.from(query).length < 2 || confidence < 45) return noMatch;
     const exact = searchable.filter(entry => entry.name === query);
+    if (exact.length) return {ids: exact.slice(0, 3).map(entry => entry.id), exact: true};
     const stone = query.match(stoneName);
     const tone = stone ? stoneColor(icon) : undefined;
-    if (tone && stone && /[輝魔秘]/.test(stone[2]) && tone !== stone[2]) return [];
-    if (exact.length) return exact.slice(0, 3).map(entry => entry.id);
     if (stone && tone) {
       const matches = searchable.filter(entry => entry.name === `${stone[1]}の${tone}石`);
-      if (matches.length === 1) return [matches[0].id];
+      if (matches.length === 1) return {ids: [matches[0].id], exact: false};
     }
     const withStockType = text.normalize('NFKC').replace(/\s+/gu, '').match(/^(.+)\((?:有償|無償)\)$/u);
     if (withStockType && normalize(withStockType[1]) === '聖晶石') {
       const crystals = searchable.filter(entry => entry.name === '聖晶石');
-      if (crystals.length === 1) return [crystals[0].id];
+      if (crystals.length === 1) return {ids: [crystals[0].id], exact: true};
     }
-    if (confidence < 55 || Array.from(query).length < 4) return [];
+    if (confidence < 55 || Array.from(query).length < 4) return noMatch;
     const nearby = searchable.filter(entry => oneEdit(query, entry.name));
-    return nearby.length === 1 ? [nearby[0].id] : [];
+    return nearby.length === 1 ? {ids: [nearby[0].id], exact: false} : noMatch;
   };
+}
+
+export function materialNameCandidates(entries: NamedEntry[]) {
+  const match = materialNameMatches(entries);
+  return (...args: Parameters<typeof match>) => match(...args).ids;
+}
+
+export async function readMaterialName(worker: Awaited<ReturnType<typeof startMaterialNameOcr>>, preview: string,
+  match: ReturnType<typeof materialNameMatches>, icon?: Feature) {
+  const {data} = await worker.recognize(preview);
+  const result = match(data.text, data.confidence, icon);
+  if (result.ids.length || data.confidence < 45) return result;
+  const unreadClass = normalize(data.text).match(/^.の([輝魔秘])石$/u);
+  if (!unreadClass || unreadClass[1] !== stoneColor(icon)) return result;
+
+  // The first pass and icon already agree on the type. Read only the class alphabet on a retry.
+  await worker.setParameters({tessedit_char_whitelist: '剣弓槍騎術殺狂の輝魔秘石'});
+  try {
+    const retry = normalize((await worker.recognize(preview)).data.text).match(stoneName);
+    if (retry?.[2] !== unreadClass[1]) return result;
+    return {...match(retry[0], data.confidence, icon), exact: false};
+  } finally {
+    await worker.setParameters({tessedit_char_whitelist: ''});
+  }
 }
 
 const asset = (filename: string) => new URL(filename, import.meta.url).href;

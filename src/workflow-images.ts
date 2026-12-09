@@ -364,16 +364,28 @@ function fallbackSkillTemplates(screen: SkillScreen) {
 }
 export function suggestServantIdentity(row: Reading, pack: Learning) {
   if (row.verified || row.screen === 'items' || !row.portrait) return;
+  const known = confirmedReference(row, row.portrait.centered, pack.servants);
+  if (known) {
+    row.code = known;
+    row.candidateIds = [known];
+    return;
+  }
   const {id, candidates} = suggestServant(row.portrait, savedServantReferences(pack));
   row.code = id;
   row.candidateIds = candidates;
+}
+
+function confirmedReference(row: Reading, feature: Feature, references: Reference[]) {
+  const match = references.find(ref => ref.variant === row.key && ref.sourceSha256 === row.sha);
+  if (match && match.feature.hash === feature.hash && match.feature.rgb.every((value, i) => value === feature.rgb[i])) return match.id;
+  return '';
 }
 
 export function suggestReading(row: Reading, pack: Learning) {
   if (row.verified)
     return;
   if (row.screen === 'items' && row.icon) {
-    row.code ||= itemMatch(row.icon, pack.items);
+    row.code ||= confirmedReference(row, row.icon, pack.items) || itemMatch(row.icon, pack.items);
     const options = row.numberOptions ?? [];
     if (!options.length) return;
     const fallback = genericCountTemplates();

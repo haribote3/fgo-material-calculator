@@ -589,7 +589,7 @@ try:
         unrelated={'id':7999,'name':'聖杯','type':'tdLvUp','uses':[],'background':'gold'}
         coin={'id':801,'name':'架空のコイン','type':'svtCoin'}
         normal={str(level):{'qp':100,'items':[{'item':material,'amount':1}]} for level in range(1,10)}
-        normal['9']['items'].extend([{'item':gold,'amount':1},{'item':silver,'amount':1}])
+        normal['9']['items'].extend({'item':entry,'amount':1} for entry in [gold,silver,piece,monument,unrelated])
         append={str(level):{'qp':200,'items':[]} for level in range(1,10)}
         early_servants=[{'id':i,'collectionNo':i,'name':f'テスト{i}','type':'normal'} for i in range(1,141)]
         routes={
@@ -620,11 +620,13 @@ try:
         app.on('pageerror',lambda e:errors.append(str(e)))
         app.goto(origin+'/dist/index.html')
         expect(app.locator('#pick')).to_be_enabled()
+        expect(app.locator('#openReview')).to_be_hidden()
         assert app.evaluate("Boolean(document.querySelector('#openReview').compareDocumentPosition(document.querySelector('#captures')) & Node.DOCUMENT_POSITION_FOLLOWING)")
         synthetic={'name':'cards.png','mimeType':'image/png','buffer':layout_png(patterned=True)}
         plain={'name':'unknown-layout.png','mimeType':'image/png','buffer':png()}
         app.locator('#screenshots').set_input_files([synthetic,plain])
         expect(app.locator('#intakeStatus')).to_contain_text('2枚を追加',timeout=15000)
+        expect(app.locator('#openReview')).to_be_enabled()
         expect(app.locator('#captures')).to_contain_text('通常スキル')
         expect(app.locator('#captures select')).to_have_count(1)
         expect(app.locator('#captures select option')).to_have_text(
@@ -651,7 +653,7 @@ try:
         app.locator('#servantRefsIn').set_input_files({'name':'references.json','mimeType':'application/json','buffer':json.dumps(pack).encode()})
         expect(app.locator('#servantRefsStatus')).to_contain_text('1件追加')
         app.locator('#closeSettings').click()
-        expect(app.locator('#reviewTable tbody button').first).to_have_text('候補を確認')
+        expect(app.locator('#reviewTable tbody button').first).to_have_text('剣 検証サーヴァント（候補）')
         app.locator('#quickCalculate').click()
         expect(app.locator('#rowEditor')).to_be_visible()
         expect(app.locator('#editStatus')).to_contain_text('確認後に計算が始まります')
@@ -670,7 +672,9 @@ try:
         with app.expect_request(f'{api}/nice/JP/servant/268'):
             app.get_by_role('button',name='この内容で確定').click()
         expect(app.locator('#resultData')).to_contain_text('計算対象 通常スキルのみ')
-        expect(app.locator('#resultData .table-panel tbody tr td:first-child')).to_have_text(['架空の素材','架空の銀素材','架空の金素材'])
+        expect(app.locator('#resultData .table-panel tbody tr td:first-child')).to_have_text(
+            ['架空の素材','セイバーピース','架空の銀素材','架空の金素材','セイバーモニュメント'])
+        assert '聖杯' not in app.locator('#resultData').text_content()
         app.locator('a[data-view="review"]').click()
         expect(app.locator('#reviewTable')).to_contain_text('剣 検証サーヴァント')
         with app.expect_file_chooser() as extra:
@@ -697,6 +701,7 @@ try:
         count.press('Tab')
         expect(app.locator('#resultData')).to_contain_text('不足素材 1種類')
         expect(app.locator('#resultData .shortage')).to_have_text('17')
+        expect(app.locator('#resultData .table-panel input').last).to_have_attribute('aria-label','架空の素材の所持数')
         app.locator('a[data-view="import"]').click()
         app.locator('#captures article').filter(has_text='unknown-layout.png').locator('select').select_option('items')
         app.get_by_role('button',name='画像を見て手入力').click()

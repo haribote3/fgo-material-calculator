@@ -1,4 +1,4 @@
-import { calculate, emptyPlan, materialTier, normalizeAtlasServant, validatePlan, type Catalog, type Individual, type Level, type MaterialTier, type Plan, type Servant } from './material-core.js';
+import { calculate, emptyPlan, materialTier, materialUses, normalizeAtlasServant, validatePlan, type Catalog, type Individual, type Level, type MaterialTier, type Plan, type Servant } from './material-core.js';
 import { openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
 export const API = 'https://api.atlasacademy.io';
 export const skillModes = ['normal', 'append'] as const;
@@ -14,11 +14,6 @@ export type NamedEntry = {
   uses?: string[];
   background?: MaterialTier;
 };
-export function isSkillMaterial(entry: NamedEntry) {
-  if (entry.type === 'tdLvUp' && /(?:ピース|モニュメント)$/.test(entry.name.trim())) return true;
-  if (entry.uses) return entry.uses.includes('skill') || entry.uses.includes('appendSkill');
-  return entry.type === 'skillLvUp';
-}
 const classLabels: Record<string, string> = {
   saber: '剣', archer: '弓', lancer: '槍', rider: '騎', caster: '術', assassin: '殺', berserker: '狂', shielder: '盾',
   ruler: '裁', avenger: '讐', alterego: '分', mooncancer: '月', foreigner: '降', pretender: '詐', beast: '獣',
@@ -136,7 +131,7 @@ export class AtlasData {
           entry.atlasIds = [...new Set([...(previous?.atlasIds ?? []), String(data.id)])];
       } else {
         if (typeof data.type === 'string') entry.type = data.type;
-        if (Array.isArray(data.uses)) entry.uses = data.uses.filter((use: unknown): use is string => typeof use === 'string');
+        entry.uses = materialUses(data.uses);
         const background = materialTier(data.background);
         if (background) entry.background = background;
       }

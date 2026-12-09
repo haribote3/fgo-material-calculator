@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {materialNameCandidates} from '../dist/material-name-ocr.js';
-import {atlasFaceCollectionNo, classifyFaceFilename, isSkillMaterial} from '../dist/workflow-data.js';
+import {materialNameCandidates, materialNameMatches, readMaterialName} from '../dist/material-name-ocr.js';
+import {isSkillMaterial} from '../dist/material-core.js';
+import {atlasFaceCollectionNo, classifyFaceFilename} from '../dist/workflow-data.js';
 
 test('OCR finds material names by normalized text and abstains on weak or ambiguous matches', () => {
   const match = materialNameCandidates([
@@ -28,8 +29,21 @@ test('stone candidates require a recognizable class and agree with the icon colo
   assert.deepEqual(match('剣 の 交 石', 50, icon(34, 74, 190)), ['6001']);
   assert.deepEqual(match('剣 の 交 石', 50, icon(190, 22, 43)), ['6101']);
   assert.deepEqual(match('剣 の 交 石', 50, icon(198, 145, 48)), ['6201']);
-  assert.deepEqual(match('剣 の 輝 石', 90, icon(190, 22, 43)), []);
+  assert.deepEqual(match('剣 の 輝 石', 90, icon(190, 22, 43)), ['6001']);
   assert.deepEqual(match('格 の 交 石', 95, icon(34, 74, 190)), []);
+});
+
+test('only exact OCR names can exclude a material row, and a class retry stays a candidate', async () => {
+  const match = materialNameMatches([{id:'101',name:'黄金の果実'},{id:'6003',name:'槍の輝石'}]);
+  assert.deepEqual(match('黄金の果実', 80), {ids:['101'],exact:true});
+  assert.deepEqual(match('間金の果実', 80), {ids:['101'],exact:false});
+
+  const results = [{text:'格 の 輝石',confidence:48},{text:'槍 の 輝石',confidence:0}];
+  const whitelists = [];
+  const worker = {recognize:async () => ({data:results.shift()}), setParameters:async options => whitelists.push(options.tessedit_char_whitelist)};
+  const icon = {hash:'0'.repeat(64),rgb:Array.from({length:64}, () => [34,74,190]).flat()};
+  assert.deepEqual(await readMaterialName(worker, 'crop', match, icon), {ids:['6003'],exact:false});
+  assert.deepEqual(whitelists, ['剣弓槍騎術殺狂の輝魔秘石','']);
 });
 
 test('material scope follows Atlas usage and keeps pieces and monuments', () => {

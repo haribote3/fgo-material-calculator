@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {emptyLearning, suggestReading, suggestServantIdentity} from '../dist/workflow-images.js';
 import {
   atlasPortraitRegion, emptyServantReferences, exchangePortraitRegions, portraitRegion, rankServantReferences,
   FACE_VARIANT_PREFIX, mergeServantReferences, registerServantReference, suggestServant, validateServantReferences,
@@ -65,6 +66,31 @@ test('portrait suggestions expose ambiguity without assigning a servant', () => 
   assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:['269','268']});
   assert.deepEqual(suggestServant({...portrait, exchange:[]}, pack), {id:'268', candidates:['268','269']});
   assert.deepEqual(suggestServant(query, pack), {id:'', candidates:[]});
+});
+
+test('two close but weak portrait matches are left unassigned without misleading candidates', () => {
+  const detail = bits => ({...feature(bits,20),rgb:Array.from({length:192},(_,i)=>(i % 24) * 3 + 20)});
+  const portrait = {centered:detail(0),legacy:detail(0)};
+  const centered = [ref('268','weak-a',detail(24)),ref('269','weak-b',detail(26))];
+  assert.deepEqual(suggestServant(portrait,{...emptyServantReferences(),centered}),{id:'',candidates:[]});
+});
+
+test('the same confirmed image and crop restore a locally recorded servant or material', () => {
+  const common = {sha:hash,key:`${hash}:1:2`,code:'',verified:false};
+  const pack = emptyLearning();
+  const picture = {...close,rgb:Array.from({length:192},(_,i)=>i)};
+  pack.servants = [ref('1','competing',picture),ref('268',common.key,picture)];
+  pack.items = [ref('601','competing',picture),ref('602',common.key,picture)];
+  const servant = {...common,screen:'normal',portrait:{centered:picture,legacy:picture}};
+  suggestServantIdentity(servant,pack);
+  assert.equal(servant.code,'268');
+  assert.deepEqual(servant.candidateIds,['268']);
+  const item = {...common,screen:'items',icon:picture};
+  suggestReading(item,pack);
+  assert.equal(item.code,'602');
+  const changed = {...servant,code:'',portrait:{centered:close,legacy:close}};
+  suggestServantIdentity(changed,pack);
+  assert.equal(changed.code,'');
 });
 
 test('reference import keeps local corrections and older-format portraits as suggestions', () => {

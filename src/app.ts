@@ -1,12 +1,12 @@
-import { emptyPlan, materialOrder, type Plan } from './material-core.js';
+import { emptyPlan, isSkillMaterial, materialOrder, type Plan } from './material-core.js';
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
-import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, isSkillMaterial, newServant, readWorkflow, saveWorkflow, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
+import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, newServant, readWorkflow, saveWorkflow, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
 import { emptyLearning, faceIconReference, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
 import { reviewInWorker, smallReading } from './review-work.js';
 import { readVerifiedLearning } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
-import { materialNameCandidates, startMaterialNameOcr } from './material-name-ocr.js';
+import { materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import type { Screen } from './layout-core.js';
 import type { SkillLevel } from './skill-core.js';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -154,7 +154,7 @@ function queueReviewEdit(row: Reading) {
         }
       }
       save();
-      if (changed && view === 'review') renderReview();
+      if (changed && view === 'review') showReview();
       if (changed) prefetch(rows.filter(row => row.screen !== 'items' && row.code).map(row => row.code));
     }
   })().catch(() => setStatus('reviewStatus', '修正は保持しました。読み取り候補の更新に失敗しました。', true))
@@ -218,7 +218,9 @@ function renderCaptures() {
     row.append(remove);
     return row;
   }));
-  el<HTMLButtonElement>('openReview').disabled = !allRows().length || intake;
+  const showResults = el<HTMLButtonElement>('openReview'), hasResults = allRows().length > 0;
+  showResults.hidden = !hasResults && !intake;
+  showResults.disabled = !hasResults || intake;
   el<HTMLButtonElement>('pick').disabled = intake || !ready;
   el<HTMLButtonElement>('deleteSaved').disabled = intake;
 }
@@ -228,7 +230,9 @@ async function reconsider(c: Capture, screen: Screen) {
   intake = true;
   renderCaptures();
   try {
-    captures.set(c.sha, await inspectScreenshot(c.file, c.sha, await refreshVerifiedLearning(), screen, true));
+    const capture = await inspectScreenshot(c.file, c.sha, await refreshVerifiedLearning(), screen, true);
+    captures.set(c.sha, capture);
+    if (capture.screen === 'items' && capture.rows.length) void readItemNames();
   }
   catch (error) {
     c.message = errorText(error);
@@ -265,6 +269,7 @@ async function importFiles(files: File[], fromReview: boolean) {
         }
         const capture = await inspectScreenshot(file, sha, pack, undefined, true);
         captures.set(sha, capture);
+        if (capture.screen === 'items' && capture.rows.length) void readItemNames();
         added++;
       }
       catch (error) {
@@ -332,9 +337,9 @@ function table(headers: (string | HTMLElement)[], rows: (string | HTMLElement)[]
 function showReview() {
   renderReview();
   const items = reviewKind === 'items';
-  const names = items ? materials : people;
-  if (!items && displayKind(reviewKind, allRows()).some(row => row.code && !names.has(row.code))) {
-    void loadDirectory(items).then(() => { if (view === 'review') renderReview(); }).catch(() => {});
+  if (!items && !people.size && displayKind(reviewKind, allRows()).some(row =>
+    row.screen !== 'items' && (row.code || row.candidateIds?.length))) {
+    void loadDirectory(false).then(() => { if (view === 'review') renderReview(); }).catch(() => {});
   }
   prefetch(allRows().filter(row => row.screen !== 'items' && row.code && !removedServants.has(row.code)).map(row => row.code));
   if (items) void readItemNames();
@@ -366,19 +371,19 @@ async function readItemNames() {
   };
   try {
     status('素材名の読み取りを準備中…');
-    const matchName = materialNameCandidates(await loadDirectory(true));
+    const matchName = materialNameMatches(await loadDirectory(true));
     if (!pending.length) { status(''); return; }
     worker = await startMaterialNameOcr();
     for (const [i, row] of pending.entries()) {
       if (row.verified || row.code) continue;
       status(`素材名を読み取り中 ${i + 1} / ${pending.length}`);
-      const {data} = await worker.recognize(row.namePreview!);
+      const {ids, exact} = await readMaterialName(worker, row.namePreview!, matchName, row.icon);
       namesChecked.add(row);
       if (!row.verified && !row.code) {
-        const candidates = matchName(data.text, data.confidence, row.icon);
-        row.materialCandidateIds = candidates.filter(code => isSkillMaterial(itemDirectory.get(code)!));
-        if (candidates.length === 1 && !row.materialCandidateIds.length) ignoredItems.add(row);
+        row.materialCandidateIds = ids.filter(code => isSkillMaterial(itemDirectory.get(code)!));
+        if (exact && ids.length && !row.materialCandidateIds.length) ignoredItems.add(row);
       }
+      if (view === 'review' && reviewKind === 'items' && (i === 0 || (i + 1) % 4 === 0)) renderReview();
     }
     status('');
   } catch {
@@ -387,10 +392,8 @@ async function readItemNames() {
   } finally {
     if (worker) await worker.terminate().catch(() => {});
     materialOcrRunning = false;
-    if (view === 'review' && reviewKind === 'items') {
-      renderReview();
-      if (!failed) void readItemNames();
-    }
+    if (view === 'review' && reviewKind === 'items') renderReview();
+    if (!failed) void readItemNames();
   }
 }
 
@@ -486,7 +489,6 @@ function renderReview() {
     tab.setAttribute('aria-pressed', String(tab.dataset.kind === reviewKind));
   const root = el('reviewTable');
   const items = reviewKind === 'items', stats = reviewKind === 'normal' || reviewKind === 'append';
-  if (items) groups.sort((a, b) => materialRowOrder(a[0]) - materialRowOrder(b[0]));
   el('itemNameStatus').hidden = !items || !el('itemNameStatus').textContent;
   const count = stats ? slotCount[reviewKind as SkillMode] : 0;
   const headers = [items ? '素材' : 'サーヴァント'];
@@ -506,8 +508,8 @@ function renderReview() {
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' : '読み取り済み';
     const row = batch.find(entry => entry.verified) ?? batch[0];
     const candidate = row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0];
-    const label = code ? nameOf(code, items) : candidate ?
-      (items ? `${nameOf(candidate, true)}（候補）` : '候補を確認') : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
+    const label = code ? nameOf(code, items) : candidate && (items ? materials : peopleLabels).has(candidate) ?
+      `${nameOf(candidate, items)}（候補）` : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
     const name = button(label, () => showEditor(batch, undefined, row), 'table-row-button');
     name.setAttribute('aria-label', `${label} ${row.source} ${row.row + 1}行 ${row.column + 1}列`);
     const identity = node('div', '', 'review-identity');
@@ -527,8 +529,9 @@ function renderReview() {
       value = wrap;
     }
     const cells = Array.isArray(data) ? data.map(levelText) : [];
-    return [identity, ...(items || stats ? [value, ...cells] : []), node('span', status, `flag${uncertain ? ' review' : ''}`)];
-  });
+    return {uncertain, order: items ? materialRowOrder(row) : 0,
+      cells: [identity, ...(items || stats ? [value, ...cells] : []), node('span', status, `flag${uncertain ? ' review' : ''}`)]};
+  }).sort((a, b) => Number(b.uncertain) - Number(a.uncertain) || a.order - b.order).map(row => row.cells);
   root.replaceChildren(rendered.length ? table(headers, rendered, columns) : node('p', 'この種類の読み取り結果はありません。', 'empty'));
   const custom = plan.individuals.some(s => [...s.normalTargets, ...s.appendTargets].some(v => v !== 10));
   const quick = el<HTMLButtonElement>('quickCalculate');
@@ -781,7 +784,9 @@ function renderResults() {
     root.replaceChildren(calculating ? node('p', '') : button('必要素材を計算', () => void runCalculation(), 'secondary'));
     return;
   }
-  const resources = result.resources.filter(r => r.type !== 'svtCoin').sort((a, b) => materialOrder(a.background) - materialOrder(b.background));
+  const resources = result.resources.filter(isSkillMaterial).sort((a, b) =>
+    Number(b.owned === null) - Number(a.owned === null) || materialOrder(a.background) - materialOrder(b.background));
+  const visibleIds = new Set(resources.map(resource => resource.id));
   const missing = resources.filter(r => (r.shortage ?? 0) > 0).length;
   const metrics = node('div', '', 'metrics');
   const metric = (title: string, detail: string) => { const div = node('div', '', 'metric'); div.append(node('strong', title), node('p', detail)); return div; };
@@ -818,8 +823,10 @@ function renderResults() {
   const extra = node('div', '', 'result-details');
   const detail = (title: string, content: HTMLElement) => { const d = node('details'); d.append(node('summary', title), content); return d; };
   const breakdown = node('ul');
-  for (const row of result.breakdown)
-    breakdown.append(node('li', `${peopleLabels.get(row.collectionNo) ?? row.name ?? 'サーヴァント名を確認'} · ${fmt(row.qp)} QP${row.items.length ? ' · ' + row.items.filter(i => i.type !== 'svtCoin').map(i => `${i.name} ${fmt(i.amount)}`).join('、') : ''}`));
+  for (const row of result.breakdown) {
+    const items = row.items.filter(item => visibleIds.has(item.id)).map(item => `${item.name} ${fmt(item.amount)}`);
+    breakdown.append(node('li', `${peopleLabels.get(row.collectionNo) ?? row.name ?? 'サーヴァント名を確認'} · ${fmt(row.qp)} QP${items.length ? ' · ' + items.join('、') : ''}`));
+  }
   extra.append(detail('通常・アペンド別の内訳', table(['項目', '通常', 'アペンド'], [['QP', fmt(result.qp.normalRequired), fmt(result.qp.appendRequired)], ...resources.map(r => [r.name, fmt(r.normalRequired), fmt(r.appendRequired)])])), detail('サーヴァント別の内訳', breakdown));
   root.replaceChildren(node('p', `計算対象 ${scopeLabels[resultScope]}`, 'calculation-scope'), metrics, node('h2', '素材の内訳'), panel, extra);
   el('retryCalculation').hidden = !result.issues.some(issue => issue.reason === 'missing-catalog');
