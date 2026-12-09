@@ -650,6 +650,7 @@ try:
         expect(app.locator('#intakeStatus')).to_contain_text('2枚を追加',timeout=15000)
         expect(app.locator('#openReview')).to_be_enabled()
         expect(app.locator('#captures')).to_contain_text('通常スキル')
+        expect(app.locator('#intakeSummary')).to_have_text('読み取り完了 1枚 ／ 要確認 1枚')
         expect(app.locator('#captures select')).to_have_count(1)
         expect(app.locator('#captures select option')).to_have_text(
             ['画面の種類を選ぶ','通常スキル','アペンドスキル','素材所持数'])
@@ -663,9 +664,13 @@ try:
         levels=thumbs.locator('.levels').bounding_box()
         assert portrait['width'] >= 60 and portrait['height'] > levels['height']
         assert abs(levels['height'] - 21.6) < 0.1
-        app.set_viewport_size({'width':375,'height':812})
-        expect(app.locator('#reviewTable .compact-cell').first).to_be_visible()
+        app.set_viewport_size({'width':320,'height':740})
+        expect(app.locator('#reviewTable td.compact-cell').first).to_be_visible()
         expect(app.locator('#reviewTable th.desktop-only').first).to_be_hidden()
+        tab_positions=[tab.bounding_box()['y'] for tab in app.locator('#reviewTabs button').all()]
+        assert tab_positions[0] == tab_positions[1] < tab_positions[2] == tab_positions[3]
+        assert app.locator('#quickCalculate').bounding_box()['y'] < app.locator('#reviewTable').bounding_box()['y']
+        expect(app.locator('#reviewCounts')).to_contain_text('要確認')
         assert app.evaluate('document.documentElement.scrollWidth===innerWidth')
         app.set_viewport_size({'width':1200,'height':900})
         pack=app.evaluate("""async encoded => {
@@ -676,6 +681,8 @@ try:
                 sourceSha256:'1'.repeat(64), feature:capture.rows[0].portrait.legacy}]};
         }""",base64.b64encode(synthetic['buffer']).decode())
         app.locator('#settings').click()
+        expect(app.locator('#preferences').get_by_role('link',name='X（Twitter）で連絡する @syosinsya_3')).to_have_attribute(
+            'href','https://x.com/syosinsya_3')
         app.get_by_text('サーヴァント識別データ',exact=True).click()
         app.locator('#servantRefsIn').set_input_files({'name':'references.json','mimeType':'application/json','buffer':json.dumps(pack).encode()})
         expect(app.locator('#servantRefsStatus')).to_contain_text('1件追加')
@@ -684,6 +691,7 @@ try:
         expect(app.get_by_role('button',name='「剣 検証サーヴァント」で名前を確定').first).to_be_visible()
         app.locator('#quickCalculate').click()
         expect(app.locator('#rowEditor')).to_be_visible()
+        expect(app.locator('#rowEditor').get_by_alt_text('スキルレベルの切り出し')).to_be_visible()
         expect(app.locator('#editStatus')).to_contain_text('確認後に計算が始まります')
         servant=app.get_by_label('サーヴァント',exact=True)
         choices=app.get_by_label('サーヴァントの候補')
@@ -702,6 +710,12 @@ try:
         expect(app.locator('#resultData')).to_contain_text('計算対象 通常スキルのみ')
         expect(app.locator('#resultData .table-panel tbody tr td:first-child')).to_have_text(
             ['架空の素材','セイバーピース','架空の銀素材','架空の金素材','セイバーモニュメント'])
+        expect(app.locator('#modeBreakdown')).not_to_have_attribute('open','')
+        app.locator('#modeBreakdown summary').click()
+        expect(app.locator('#modeBreakdown th').last).to_have_text('アペンド')
+        app.locator('#servantBreakdown summary').click()
+        expect(app.locator('#servantBreakdown h3')).to_have_text('剣 検証サーヴァント')
+        expect(app.locator('#servantBreakdown dl')).to_contain_text('架空の素材')
         assert '聖杯' not in app.locator('#resultData').text_content()
         app.locator('a[data-view="review"]').click()
         expect(app.locator('#reviewTable')).to_contain_text('剣 検証サーヴァント')
@@ -709,6 +723,12 @@ try:
             app.locator('#moreScreenshots').click()
         extra.value.set_files([synthetic,{'name':'extra.png','mimeType':'image/png','buffer':png(variant=1)}])
         expect(app.locator('#reviewStatus')).to_contain_text('同じ画像1枚を除外')
+        expect(app.locator('#reviewTable')).to_contain_text('確認済み')
+        pending=app.locator('#reviewTable .flag.review').count()
+        app.locator('#reviewOnlyPending').check()
+        expect(app.locator('#reviewTable tbody tr')).to_have_count(pending)
+        expect(app.locator('#reviewTable .flag:not(.review)')).to_have_count(0)
+        app.locator('#reviewOnlyPending').uncheck()
         expect(app.locator('#reviewTable')).to_contain_text('確認済み')
         app.locator('#quickCalculate').click()
         expect(app.locator('#resultData')).to_contain_text('不足素材 0種類')
@@ -721,13 +741,17 @@ try:
         expect(app.locator('#resultData')).to_contain_text('必要QP 10,700')
         expect(app.locator('#resultData')).to_contain_text('計算対象 通常スキルとアペンドスキル')
         expect(app.locator('#resultData')).not_to_contain_text('コイン')
+        expect(app.locator('#resultData')).to_contain_text('所持数未入力 5種類')
         app.set_viewport_size({'width':375,'height':812})
         assert app.evaluate('document.documentElement.scrollWidth===innerWidth')
+        app.locator('#servantBreakdown summary').click()
         count=app.get_by_label('架空の素材の所持数')
         expect(count).to_have_value('')
         count.fill('0')
         count.press('Tab')
         expect(app.locator('#resultData')).to_contain_text('不足素材 1種類')
+        expect(app.locator('#resultData')).to_contain_text('所持数未入力 4種類')
+        expect(app.locator('#servantBreakdown')).to_have_attribute('open','')
         expect(app.locator('#resultData .shortage')).to_have_text('17')
         expect(app.locator('#resultData .table-panel input').last).to_have_attribute('aria-label','架空の素材の所持数')
         app.locator('a[data-view="import"]').click()
@@ -1184,9 +1208,9 @@ try:
         expect(review_items.last.locator('td').nth(1)).to_have_text('')
         expect(review_items.locator('.table-row-button')).to_have_text(
             ['素材を選ぶ','架空の素材（候補）','架空の素材'],timeout=25000)
-        expect(review_items.nth(1).locator('.flag.review')).to_have_css('background-color','rgb(166, 33, 37)')
-        expect(review_items.last.locator('.review-missing')).to_have_text('所持数')
-        review_items.nth(1).get_by_role('button',name='「架空の素材」で名前を確定').click()
+        expect(review_items.nth(1).locator('.flag.review')).to_have_css('background-color','rgb(179, 38, 30)')
+        expect(review_items.last.locator('.review-missing')).to_have_text('所持数未読')
+        review_items.nth(1).locator('.review-operations').get_by_role('button',name='「架空の素材」で名前を確定').click()
         expect(isolated.locator('#rowEditor')).to_be_hidden()
         expect(review_items.locator('.table-row-button')).to_have_text(['素材を選ぶ','架空の素材'])
         print('PASS review puts items without a name candidate before candidate-only and missing-quantity rows')

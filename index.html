@@ -19,21 +19,29 @@
     </nav>
     <main>
       <section id="import" class="view" aria-labelledby="importTitle">
-        <div class="heading"><div><h1 id="importTitle">スクショ取込</h1><p>FGOのスクショから、育成に必要な素材を計算します。</p></div><button id="openReview" type="button" disabled hidden>読み取り結果を見る</button></div>
+        <div class="heading import-heading">
+          <div><h1 id="importTitle">スクショ取込</h1><p>FGOのスクショから、育成に必要な素材を計算します。</p></div>
+          <button id="openReview" type="button" disabled hidden>読み取り結果を見る</button>
+        </div>
         <div id="drop" class="drop-zone">
-          <div><h2>スクショを選ぶ</h2><p>複数枚をまとめて選べます。画像はブラウザ内で順番に処理します。</p><p class="desktop-tip">ここにファイルをドロップすることもできます。</p></div>
+          <div><h2 class="desktop-tip">スクショをドロップ</h2><p>複数枚をまとめて選べます。画像はブラウザ内で読み取ります。</p></div>
           <div class="row-actions">
-            <button id="pick" type="button">スクショを選ぶ</button>
-            <button id="prepareAtlasFaces" class="secondary" type="button">顔見本を先に準備</button>
+            <button id="pick" class="secondary" type="button">スクショを選ぶ</button>
+            <button id="prepareAtlasFaces" class="text-button" type="button">顔見本を先に準備</button>
           </div>
           <input id="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         </div>
         <p id="importAtlasFaceStatus" class="status" role="status" hidden></p>
         <p id="intakeStatus" class="status" role="status"></p>
+        <p id="intakeSummary" class="capture-summary" hidden></p>
         <div id="captures" class="capture-list"></div>
       </section>
       <section id="review" class="view" aria-labelledby="reviewTitle" hidden>
-        <div class="heading"><h1 id="reviewTitle">読み取り結果</h1><button id="moreScreenshots" class="secondary" type="button">＋ スクショを追加</button></div>
+        <div class="heading review-heading"><h1 id="reviewTitle">読み取り結果</h1><button id="moreScreenshots" class="quiet" type="button">スクショを追加</button></div>
+        <div class="review-calculation">
+          <label class="label-wrap scope-select"><span>計算対象</span><select id="reviewScope"><option value="auto">自動</option><option value="normal">通常スキルのみ</option><option value="append">アペンドスキルのみ</option><option value="both">通常スキルとアペンドスキル</option></select></label>
+          <button id="quickCalculate" type="button" disabled>Lv.10で計算</button>
+        </div>
         <p id="reviewStatus" class="status" role="status"></p>
         <div id="reviewTabs" class="switcher" aria-label="表示する結果">
           <button data-kind="servant" type="button">サーヴァント</button>
@@ -44,32 +52,54 @@
         <p id="itemNameStatus" class="status" role="status" hidden></p>
         <p id="atlasFaceStatus" class="status" role="status" hidden></p>
         <button id="atlasFaceRetry" class="secondary" type="button" hidden>顔見本の取得を再試行</button>
+        <div class="review-filters">
+          <p id="reviewCounts"></p>
+          <label class="filter-check"><input type="checkbox" id="reviewOnlyPending" aria-controls="reviewTable">要確認だけ表示</label>
+        </div>
         <div id="reviewTable" class="table-panel"></div>
-        <div class="actions"><p>未開放のスキルはLv.1として計算します。</p><label class="label-wrap scope-select"><span>計算対象</span><select id="reviewScope"><option value="auto">自動</option><option value="normal">通常スキルのみ</option><option value="append">アペンドスキルのみ</option><option value="both">通常スキルとアペンドスキル</option></select></label><button id="quickCalculate" type="button" disabled>Lv.10で計算</button></div>
+        <p class="review-note">未開放のスキルはLv.1として計算します。</p>
       </section>
       <section id="goals" class="view" aria-labelledby="goalsTitle" hidden>
         <div class="heading"><h1 id="goalsTitle">育成目標</h1></div>
         <div class="goals-grid">
-          <aside class="panel">
-            <h2>サーヴァント</h2><label for="goalServant">編集するサーヴァント</label><select id="goalServant"></select>
+          <div class="panel goal-picker">
+            <label for="goalServant">編集するサーヴァント</label><select id="goalServant"></select>
             <div class="row-actions"><button id="addServant" class="secondary" type="button">追加</button><button id="removeServant" class="quiet" type="button">一覧から外す</button></div>
-            <label for="qp">所持QP</label><input id="qp" type="number" min="0" step="1" inputmode="numeric">
-            <h2>目標を一括指定</h2><div id="bulkFields" class="bulk-fields"></div><button id="bulkApply" class="secondary" type="button">目標を一括で適用</button>
-          </aside>
+          </div>
           <div class="panel" id="skillGoals"></div>
+          <div class="panel goal-options">
+            <label class="label-wrap"><span>所持QP</span><input id="qp" type="number" min="0" step="1" inputmode="numeric"></label>
+            <details class="bulk-options"><summary>目標を一括指定</summary>
+              <div id="bulkFields" class="bulk-fields"></div><button id="bulkApply" class="secondary" type="button">目標を一括で適用</button>
+            </details>
+            <label class="label-wrap scope-select"><span>計算対象</span><select id="goalScope"><option value="auto">自動</option><option value="normal">通常スキルのみ</option><option value="append">アペンドスキルのみ</option><option value="both">通常スキルとアペンドスキル</option></select></label>
+            <button id="calculate" type="button">必要素材を計算</button>
+            <p id="saveStatus" class="status" role="status"></p>
+          </div>
         </div>
-        <div class="actions"><p id="saveStatus" class="status" role="status"></p><label class="label-wrap scope-select"><span>計算対象</span><select id="goalScope"><option value="auto">自動</option><option value="normal">通常スキルのみ</option><option value="append">アペンドスキルのみ</option><option value="both">通常スキルとアペンドスキル</option></select></label><button id="calculate" type="button">必要素材を計算</button></div>
       </section>
       <section id="results" class="view" aria-labelledby="resultsTitle" hidden>
-        <div class="heading"><h1 id="resultsTitle">計算結果</h1><a class="button secondary" href="#goals">育成目標を変更</a></div>
-        <p id="calculationStatus" class="status" role="status"></p><button id="retryCalculation" class="secondary" type="button" hidden>再試行</button>
+        <div class="heading"><h1 id="resultsTitle">計算結果</h1><div class="row-actions">
+          <button id="retryCalculation" class="text-button" type="button" hidden>再試行</button>
+          <a class="button secondary" href="#goals">育成目標を変更</a>
+        </div></div>
+        <p id="calculationStatus" class="status" role="status"></p>
         <div id="resultData"></div>
       </section>
     </main>
   </div>
-  <dialog id="rowEditor" aria-labelledby="editorTitle"><form id="editForm"><div class="dialog-head"><h2 id="editorTitle">認識結果を修正</h2><button id="closeEditor" class="quiet" type="button">閉じる</button></div><div id="editPreview"></div><div id="editFields"></div><p id="editStatus" class="status" role="status"></p><div class="row-actions"><button id="discardRow" class="quiet" type="button">読み取り結果から除外</button><button type="submit">この内容で確定</button></div></form></dialog>
+  <dialog id="rowEditor" aria-labelledby="editorTitle">
+    <form id="editForm">
+      <div class="dialog-head"><h2 id="editorTitle">認識結果を修正</h2><button id="closeEditor" class="quiet" type="button">閉じる</button></div>
+      <div id="editPreview"></div>
+      <div id="editFields"></div>
+      <p id="editStatus" class="status" role="status"></p>
+      <div class="row-actions editor-actions"><button type="submit">この内容で確定</button><button id="discardRow" class="text-button danger" type="button">読み取り結果から除外</button></div>
+    </form>
+  </dialog>
   <dialog id="preferences" aria-labelledby="settingsTitle">
-    <div class="dialog-head"><h2 id="settingsTitle">保存データと出典</h2><button id="closeSettings" class="quiet" type="button">閉じる</button></div>
+    <div class="dialog-head"><h2 id="settingsTitle">設定</h2><button id="closeSettings" class="quiet" type="button">閉じる</button></div>
+    <h3>保存データ</h3>
     <p>計画はこのブラウザに自動保存し、次回開いたときに復元します。</p>
     <div class="row-actions"><button id="backupOut" class="secondary" type="button">計画JSONを書き出す</button><button id="backupPick" class="secondary" type="button">計画JSONを読み込む</button><input id="backupIn" type="file" accept=".json,application/json" hidden></div>
     <p id="settingsStatus" class="status" role="status"></p>
@@ -90,6 +120,10 @@
     </details>
     <p><a href="./verification.html" target="_blank" rel="noopener">スキル・素材の読み取りをチェック</a></p>
     <hr>
+    <h3>連絡先</h3>
+    <p><a href="https://x.com/syosinsya_3" target="_blank" rel="noopener noreferrer">X（Twitter）で連絡する @syosinsya_3</a></p>
+    <hr>
+    <h3>出典とライセンス</h3>
     <p>FGOスキル素材計算は非公式・非営利のツールです。</p>
     <ul><li><a href="https://api.atlasacademy.io/export/JP/" target="_blank" rel="noreferrer">Atlas Academy の日本版データ</a> · <a href="https://atlasacademy.io/about-us/" target="_blank" rel="noreferrer">データ利用条件</a></li><li><a href="./license.txt">独自コードのMITライセンス</a> · <a href="./ocr-license.txt">日本語OCRのライセンス</a></li></ul>
   </dialog>
