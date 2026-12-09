@@ -528,6 +528,7 @@ function renderReview() {
     tab.setAttribute('aria-pressed', String(tab.dataset.kind === reviewKind));
   const root = el('reviewTable');
   const items = reviewKind === 'items', stats = reviewKind === 'normal' || reviewKind === 'append';
+  const names = items ? materials : peopleLabels;
   el('itemNameStatus').hidden = !items || !el('itemNameStatus').textContent;
   const count = stats ? slotCount[reviewKind as SkillMode] : 0;
   const headers = [items ? '素材' : 'サーヴァント'];
@@ -543,12 +544,13 @@ function renderReview() {
     const data = items ? stockCount(batch) : stats ? combinedValues(batch, reviewKind as SkillMode) : code || null;
     const itemCandidates = new Set(batch.flatMap(row =>
       row.screen === 'items' && row.countCandidate !== undefined ? [row.countCandidate] : []));
-    const uncertain = !code || data === null || Array.isArray(data) && data.some(v => v === null);
+    const missingMaterialName = items && !names.has(code);
+    const uncertain = missingMaterialName || !code || data === null || Array.isArray(data) && data.some(v => v === null);
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' : '読み取り済み';
     const row = batch.find(entry => entry.verified) ?? batch[0];
     const candidate = row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0];
-    const label = code ? nameOf(code, items) : candidate && (items ? materials : peopleLabels).has(candidate) ?
-      `${nameOf(candidate, items)}（候補）` : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
+    const candidateName = !code && candidate ? names.get(candidate) : undefined;
+    const label = code ? nameOf(code, items) : candidateName ? `${candidateName}（候補）` : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
     const name = button(label, () => showEditor(batch, undefined, row), 'table-row-button');
     name.setAttribute('aria-label', `${label} ${row.source} ${row.row + 1}行 ${row.column + 1}列`);
     const identity = node('div', '', 'review-identity');
@@ -568,8 +570,8 @@ function renderReview() {
       value = wrap;
     }
     const cells = Array.isArray(data) ? data.map(levelText) : [];
-    const priority = items && !code ? 0 : uncertain ? 1 : 2;
-    return {priority, order: items ? materialRowOrder(row) : 0,
+    const priority = missingMaterialName ? Number(!!candidateName) : uncertain ? 2 : 3;
+    return {priority, order: items && (!missingMaterialName || candidateName) ? materialRowOrder(row) : 0,
       cells: [identity, ...(items || stats ? [value, ...cells] : []), node('span', status, `flag${uncertain ? ' review' : ''}`)]};
   }).sort((a, b) => a.priority - b.priority || a.order - b.order).map(row => row.cells);
   root.replaceChildren(rendered.length ? table(headers, rendered, columns) : node('p', 'この種類の読み取り結果はありません。', 'empty'));

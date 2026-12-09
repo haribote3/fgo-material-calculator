@@ -1086,12 +1086,15 @@ try:
             canvas.height = image.height;
             const ctx = canvas.getContext('2d');
             ctx.drawImage(image, 0, 0);
+            ctx.drawImage(image, 616, 114, 420, 126, 180, 255, 420, 126);
             ctx.fillStyle = '#435b83';
             ctx.fillRect(310, 165, 278, 65);
             ctx.fillStyle = '#cec6a5';
             ctx.fillRect(746, 115, 278, 50);
             ctx.fillStyle = '#2fadcf';
             ctx.fillRect(625, 125, 98, 100);
+            ctx.fillStyle = '#7537a2';
+            ctx.fillRect(188, 265, 98, 100);
             const mixed = canvas.toDataURL().split(',')[1];
             const bytes = Uint8Array.from(atob(mixed), byte => byte.charCodeAt(0));
             const file = new File([bytes], 'mixed-items.png');
@@ -1110,11 +1113,11 @@ try:
         })
         isolated.locator('#reviewTabs button[data-kind="items"]').click()
         review_items=isolated.locator('#reviewTable tbody tr')
-        expect(review_items).to_have_count(2)
-        expect(review_items.first.locator('.table-row-button')).to_have_text('素材を選ぶ')
-        expect(review_items.last.locator('.table-row-button')).to_have_text('架空の素材')
+        expect(review_items).to_have_count(3)
         expect(review_items.last.locator('td').nth(1)).to_have_text('')
-        print('PASS review puts unknown item names ahead of known names with missing quantities')
+        expect(review_items.locator('.table-row-button')).to_have_text(
+            ['素材を選ぶ','架空の素材（候補）','架空の素材'],timeout=25000)
+        print('PASS review puts items without a name candidate before candidate-only and missing-quantity rows')
         good_face=asset_host+'/JP/Faces/f_1001000.png'
         missing_face=asset_host+'/JP/Faces/f_1003000.png'
         atlas_faces.update({good_face:png(variant=1,size=128),missing_face:None})
