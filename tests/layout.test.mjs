@@ -19,9 +19,9 @@ test('normal skill layout handles seven columns and lower clipped row',()=>{
   assert.ok(r.cells[0].regions.skills);assert.ok(!r.cells[0].regions.coinCandidate);
   assert.ok(r.cells.filter(x=>!x.complete).every(x=>Object.keys(x.regions).length===0));
 });
-test('continuous card borders resolve a skill grid with misleading material-list edges', () => {
+test('wide material cards require more than vertical edges, even when they outscore the skill grid', () => {
   const starts = [185, 324, 463];
-  const data = artificial('normal', starts);
+  const data = artificial('normal', starts.slice(0, 2));
   const {x, dx, w} = CONFIG.items;
   for (const top of starts) {
     for (const edge of [x, x + w, x + dx, x + dx + w]) {
@@ -34,7 +34,9 @@ test('continuous card borders resolve a skill grid with misleading material-list
     }
   }
   assert.equal(detectLayout(data, 'items').cells.filter(cell => cell.complete).length, 6);
-  assert.equal(detectScreenLayout(data)?.screen, 'normal');
+  const detected = detectScreenLayout(data);
+  assert.equal(detected?.screen, 'normal');
+  assert.equal(detected.cells.filter(cell => cell.complete).length, 14);
   assert.equal(detectScreenLayout(data, 'items')?.screen, 'items');
 });
 test('append and exchange eight columns, variable scroll offset',()=>{
@@ -45,7 +47,8 @@ test('append and exchange eight columns, variable scroll offset',()=>{
   }
 });
 test('items: two columns, clipped top and bottom, separate name and count',()=>{
-  const r=detectLayout(artificial('items',[-17,124,265,406,547,688]),'items');
+  const r=detectScreenLayout(artificial('items',[-17,124,265,406,547,688]));
+  assert.equal(r?.screen,'items');
   assert.equal(r.cells.filter(x=>x.complete).length,8);assert.equal(r.cells.filter(x=>!x.complete).length,4);
   assert.ok(r.cells.filter(x=>x.complete).every(x=>x.regions.icon&&x.regions.name&&x.regions.count));
   assert.equal(r.rows[0].start,96);

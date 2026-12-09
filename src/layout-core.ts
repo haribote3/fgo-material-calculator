@@ -45,7 +45,7 @@ function cellRegions(screen: Screen, card: Rect): Record<string, Rect> {
   return screen === 'append' ? {...regions, coinCandidate: box(x + 6, y + 99, w - 12, 22)} : regions;
 }
 
-function hasHorizontalBorder(rgba: Uint8ClampedArray, card: Rect, borderY: number) {
+function hasHorizontalBorder(rgba: Uint8ClampedArray, card: Rect, borderY: number, coverage = .65) {
   const sampleWidth = card.w - 32;
   for (let y = Math.max(0, borderY - 8); y <= Math.min(H - 2, borderY + 8); y++) {
     let strong = 0;
@@ -53,7 +53,7 @@ function hasHorizontalBorder(rgba: Uint8ClampedArray, card: Rect, borderY: numbe
       const index = (y * W + x) * 4;
       if (pixelContrast(rgba, index, index + W * 4) > 22) strong++;
     }
-    if (strong / sampleWidth >= .65) return true;
+    if (strong / sampleWidth >= coverage) return true;
   }
   return false;
 }
@@ -155,13 +155,7 @@ function borderStrength(rgba: Uint8ClampedArray, layout: Layout) {
   return strength / (2 * cards.length);
 }
 
-export function detectScreenLayout(rgba: Uint8ClampedArray, requested?: Screen): Layout | undefined {
-  const normal = [detectLayout(rgba, 'normal'), detectLayout(rgba, 'normal', true)]
-    .sort((a, b) => layoutScore(b) - layoutScore(a))[0];
-  const layouts = [normal, detectLayout(rgba, 'append'), detectLayout(rgba, 'items')];
-  if (requested === 'exchange') return {...layouts[1], screen: requested};
-  if (requested) return layouts.find(layout => layout.screen === requested);
-
+function chooseLayout(rgba: Uint8ClampedArray, layouts: Layout[]): Layout | undefined {
   const ranked = layouts.map(layout => ({layout, score: layoutScore(layout)})).sort((a, b) => b.score - a.score);
   const best = ranked[0];
   if (best.score <= 0) return;
@@ -171,6 +165,24 @@ export function detectScreenLayout(rgba: Uint8ClampedArray, requested?: Screen):
   const [first, second] = close.map(({layout}) => ({layout, strength: borderStrength(rgba, layout)}))
     .sort((a, b) => b.strength - a.strength);
   if (first.strength >= 32 && first.strength - second.strength >= 12) return first.layout;
+}
+
+export function detectScreenLayout(rgba: Uint8ClampedArray, requested?: Screen): Layout | undefined {
+  const normal = [detectLayout(rgba, 'normal'), detectLayout(rgba, 'normal', true)]
+    .sort((a, b) => layoutScore(b) - layoutScore(a))[0];
+  const append = detectLayout(rgba, 'append');
+  const items = detectLayout(rgba, 'items');
+  const layouts = [normal, append, items];
+  if (requested === 'exchange') return {...append, screen: requested};
+  if (requested) return layouts.find(layout => layout.screen === requested);
+
+  const detected = chooseLayout(rgba, layouts);
+  if (detected?.screen !== 'items') return detected;
+  // A servant row can line up with the sides of the material grid, but a material card
+  // also has wide top and bottom edges across the gaps between the servant cards.
+  const hasWideCard = items.cells.some(({complete, card}) => complete &&
+    hasHorizontalBorder(rgba, card, card.y, .9) && hasHorizontalBorder(rgba, card, card.y + card.h, .9));
+  return hasWideCard ? items : chooseLayout(rgba, [normal, append]);
 }
 
 export function scaleRect(r:Rect,width:number,height:number):Rect{
