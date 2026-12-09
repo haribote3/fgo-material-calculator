@@ -653,6 +653,11 @@ try:
         expect(app.locator('#reviewTable th.desktop-only')).to_have_count(3)
         expect(app.locator('#reviewTable').get_by_alt_text('サーヴァントの切り出し').first).to_be_visible()
         expect(app.locator('#reviewTable').get_by_alt_text('スキルレベルの切り出し').first).to_be_visible()
+        thumbs=app.locator('#reviewTable .reading-thumbnails').first
+        portrait=thumbs.locator('.portrait').bounding_box()
+        levels=thumbs.locator('.levels').bounding_box()
+        assert portrait['width'] >= 60 and portrait['height'] > levels['height']
+        assert abs(levels['height'] - 21.6) < 0.1
         app.set_viewport_size({'width':375,'height':812})
         expect(app.locator('#reviewTable .compact-cell').first).to_be_visible()
         expect(app.locator('#reviewTable th.desktop-only').first).to_be_hidden()
@@ -677,8 +682,8 @@ try:
         servant=app.get_by_label('サーヴァント',exact=True)
         choices=app.get_by_label('サーヴァントの候補')
         expect(choices.locator('option')).to_have_count(141)
-        app.locator('#rowEditor').get_by_role('button',name='剣 検証サーヴァント',exact=True).click()
         expect(servant).to_have_value('検証サーヴァント')
+        expect(choices).to_have_value('268')
         servant.fill('２６８')
         expect(choices.locator('option')).to_have_text(['剣 検証サーヴァント'])
         choices.select_option('268')
@@ -813,8 +818,8 @@ try:
         app.locator('#reviewTable tbody button').first.click()
         expect(app.locator('#rowEditor').get_by_alt_text('所持数の切り出し')).to_be_visible()
         expect(app.get_by_label('所持数',exact=True)).to_have_value('98')
-        app.locator('#rowEditor').get_by_role('button',name='架空の素材',exact=True).click()
         expect(app.get_by_label('素材',exact=True)).to_have_value('架空の素材')
+        expect(app.get_by_label('素材の候補',exact=True)).to_have_value('701')
         app.locator('#closeEditor').click()
         app.locator('#settings').click()
         app.get_by_text('サーヴァント識別データ',exact=True).click()
@@ -1222,11 +1227,17 @@ try:
         item_rows=fallback_app.locator('#reviewTable tbody tr')
         expect(item_rows.locator('.table-row-button')).to_have_text(['素材を選ぶ','架空の素材'],timeout=25000)
         expect(item_rows.last).to_contain_text('自動照合')
-        fallback_app.locator('#quickCalculate').click()
+        fallback_app.locator('a[data-view="goals"]').click()
+        expect(fallback_app.locator('#goalServant')).to_have_value('137')
+        expect(fallback_app.locator('#calculate')).to_be_enabled()
+        fallback_app.locator('#calculate').click()
         expect(fallback_app.locator('#rowEditor')).to_be_hidden()
         expect(fallback_app.locator('#resultData')).to_contain_text('計算対象 通常スキルのみ')
         expect(fallback_app.locator('#resultData li')).to_contain_text('弓 カタログの名前')
         expect(fallback_app.get_by_label('架空の素材の所持数',exact=True)).to_have_value('98')
+        expect(fallback_app.locator('#retryCalculation')).to_have_text('再計算')
+        fallback_app.locator('#retryCalculation').click()
+        expect(fallback_app.locator('#resultData li')).to_contain_text('弓 カタログの名前')
         assert fallback_app.evaluate("""async () => {
             const {readWorkflow}=await import('./workflow-data.js');
             return !(await readWorkflow()).plan.individuals.length;

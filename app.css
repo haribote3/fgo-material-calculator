@@ -296,11 +296,11 @@ tbody tr:last-child td {
   object-fit: contain;
   border-radius: 4px;
 }
-.reading-thumbnails .portrait { width: 2.45rem; height: 1.8rem; }
+.reading-thumbnails .portrait { width: 3.8rem; height: auto; }
 .reading-thumbnails .levels { width: 5.4rem; height: 1.35rem; }
 .reading-thumbnails .item-icon { width: 2.25rem; height: 2.25rem; }
 .reading-thumbnails .quantity { width: 5.4rem; height: 1.35rem; object-position: right; }
-#editPreview .reading-thumbnails .portrait { width: 7rem; height: 5rem; }
+#editPreview .reading-thumbnails .portrait { width: 7rem; height: auto; }
 #editPreview .reading-thumbnails .levels { width: 10rem; height: 2.5rem; }
 #editPreview .reading-thumbnails .item-icon { width: 4rem; height: 4rem; }
 #editPreview .reading-thumbnails .quantity { width: 10rem; height: 2.5rem; }

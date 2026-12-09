@@ -563,7 +563,7 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
           outline: outlinedPixels(cardContext.getImageData(0, 0, w, h).data, w, h)};
         if (showLevelPreview) {
           const levels = screen === 'normal' ? regions.skills : {...regions.skills, x: card.x + 5, w: card.w - 10};
-          reading.portraitPreview = crop(ctx.canvas, portraitRegion(card)).toDataURL('image/jpeg', .8);
+          reading.portraitPreview = crop(ctx.canvas, {...card, h: Math.round(card.h * .63)}).toDataURL('image/jpeg', .8);
           reading.levelPreview = crop(ctx.canvas, levels).toDataURL('image/png');
         }
       }
