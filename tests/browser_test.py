@@ -631,6 +631,8 @@ try:
                 asset=atlas_faces[url]
                 route.fulfill(status=200 if asset else 404,body=asset or b'',content_type='image/png',
                               headers={'access-control-allow-origin':'*'})
+            elif url.startswith(asset_host+'/JP/ClassIcons/'):
+                route.fulfill(status=404,headers={'access-control-allow-origin':'*'})
             else:
                 unexpected_external.append(url)
                 route.abort()

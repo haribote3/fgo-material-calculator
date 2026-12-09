@@ -29,6 +29,7 @@ export type Reading = {
   atlasIcon?: MaterialIconFeatures;
   glyphs?: Glyph[];
   numberOptions?: Glyph[][];
+  enlargedNumberOptions?: Glyph[][];
   countCandidate?: number;
   iconPreview?: string;
   numberPreview?: string;
@@ -39,6 +40,7 @@ export type Reading = {
   portrait?: PortraitFeatures;
   correctedLevels?: boolean[];
   candidateIds?: string[];
+  exactReference?: boolean;
   atlasAnchor?: string;
   atlasNear?: string;
   atlasClosest?: string;
@@ -405,6 +407,7 @@ export function portraitForAtlas(row: Exclude<Reading, {screen: 'items'}>, portr
 export function suggestServantIdentity(row: Reading, pack: Learning, partialAtlas = false) {
   if (row.verified || row.nameVerified || row.screen === 'items' || !row.portrait) return;
   const known = confirmedReference(row, row.portrait.centered, pack.servants);
+  row.exactReference = !!known;
   if (known) {
     row.code = known;
     row.suggestedCode = undefined;
@@ -430,49 +433,87 @@ function confirmedReference(row: Reading, feature: Feature, references: Referenc
   return '';
 }
 
+function suggestStockCount(row: Extract<Reading, {screen:'items'}>, options: Glyph[][], pack: TemplatePack) {
+  if (!options.length) return true;
+  const templates = fillMissingCountTemplates(pack);
+  if (templateCoverage(templates).length) return;
+  const read = (pack: TemplatePack) => options.map(glyphs => ({glyphs, result: recognizeCount(glyphs, pack)}));
+  const isReliable = ({result}: ReturnType<typeof read>[number]) => !result.warnings.length && result.candidate !== null;
+  const passes = read(templates);
+  const reliable = passes.filter(isReliable);
+  const values = new Set(reliable.map(({result}) => result.candidate));
+  row.count = null;
+  row.countCandidate = undefined;
+  if (values.size > 1) return false;
+  if (values.size === 1) {
+    row.countCandidate = reliable[0].result.candidate!;
+    row.glyphs = reliable[0].glyphs;
+    if (reliable.length >= 2) row.count = row.countCandidate;
+  }
+  if (row.count === null && templateCoverage(pack).length) {
+    const secondPass = read(fillMissingCountTemplates(pack, true)).filter(isReliable);
+    const retry = secondPass[0];
+    // Only use wide digit examples when two masks agree and support the original reading.
+    if (retry && secondPass.length >= 2 &&
+        secondPass.every(({result}) => result.candidate === retry.result.candidate) &&
+        passes.some(({result}) => result.candidate === retry.result.candidate) &&
+        (row.countCandidate === undefined ? passes.every(({result}) => result.candidate === null ||
+          result.candidate === retry.result.candidate) : row.countCandidate === retry.result.candidate)) {
+      row.count = row.countCandidate = retry.result.candidate!;
+      row.glyphs = retry.glyphs;
+    }
+  }
+  if (row.countCandidate === undefined && passes.length >= 3) {
+    const {glyphs, result:{candidate}} = passes[0];
+    // A stable reading can prefill the editor even when a similar digit prevents automatic use.
+    const agrees = candidate !== null && passes.every(({result}) => result.candidate === candidate &&
+      result.matches.every(match => !match.shapeMismatch && match.score <= .24 && match.gap >= .01));
+    if (agrees) {
+      row.countCandidate = candidate!;
+      row.glyphs = glyphs;
+    }
+  }
+  return true;
+}
+
+function sharedStockCandidate(original: Glyph[][], enlarged: Glyph[][], pack: TemplatePack) {
+  const templates = fillMissingCountTemplates(pack);
+  if (templateCoverage(templates).length) return;
+  const read = (options: Glyph[][], maxScore: number, minGap: number) => {
+    const candidates = new Map<number, Glyph[]>();
+    for (const glyphs of options) {
+      const {candidate, matches} = recognizeCount(glyphs, templates);
+      if (candidate !== null && matches.every(m => !m.shapeMismatch && m.score <= maxScore && m.gap >= minGap))
+        candidates.set(candidate, glyphs);
+    }
+    return candidates;
+  };
+  const native = read(original, .24, .01);
+  const resized = read(enlarged, .27, .007);
+  if (native.size !== 1 || resized.size !== 1) return;
+  const [value, glyphs] = [...native][0];
+  if (resized.has(value)) return {value, glyphs};
+}
+
 export function suggestReading(row: Reading, pack: Learning, partialAtlas = false) {
   if (row.verified)
     return;
   if (row.screen === 'items' && row.icon) {
     row.code ||= confirmedReference(row, row.icon, pack.items) || itemMatch(row.icon, pack.items);
-    const options = row.numberOptions ?? [];
-    if (!options.length) return;
-    const templates = fillMissingCountTemplates(pack.counts);
-    if (templateCoverage(templates).length) return;
-    const read = (pack: TemplatePack) => options.map(glyphs => ({glyphs, result: recognizeCount(glyphs, pack)}));
-    const isReliable = ({result}: ReturnType<typeof read>[number]) => !result.warnings.length && result.candidate !== null;
-    const passes = read(templates);
-    const reliable = passes.filter(isReliable);
-    const values = new Set(reliable.map(({result}) => result.candidate));
-    row.count = null;
-    row.countCandidate = undefined;
-    if (values.size > 1) return;
-    if (values.size === 1) {
-      row.countCandidate = reliable[0].result.candidate!;
-      row.glyphs = reliable[0].glyphs;
-      if (reliable.length >= 2) row.count = row.countCandidate;
-    }
-    if (row.count === null && templateCoverage(pack.counts).length) {
-      const secondPass = read(fillMissingCountTemplates(pack.counts, true)).filter(isReliable);
-      const retry = secondPass[0];
-      // Only use wide digit examples when two masks agree and support the original reading.
-      if (retry && secondPass.length >= 2 &&
-          secondPass.every(({result}) => result.candidate === retry.result.candidate) &&
-          passes.some(({result}) => result.candidate === retry.result.candidate) &&
-          (row.countCandidate === undefined ? passes.every(({result}) => result.candidate === null ||
-            result.candidate === retry.result.candidate) : row.countCandidate === retry.result.candidate)) {
-        row.count = row.countCandidate = retry.result.candidate!;
-        row.glyphs = retry.glyphs;
-      }
-    }
-    if (row.countCandidate === undefined && passes.length >= 3) {
-      const {glyphs, result:{candidate}} = passes[0];
-      // A stable reading can prefill the editor even when a similar digit prevents automatic use.
-      const agrees = candidate !== null && passes.every(({result}) => result.candidate === candidate &&
-        result.matches.every(match => !match.shapeMismatch && match.score <= .24 && match.gap >= .01));
-      if (agrees) {
-        row.countCandidate = candidate!;
+    if (suggestStockCount(row, row.numberOptions ?? [], pack.counts) && row.count === null && row.enlargedNumberOptions?.length) {
+      const {countCandidate, glyphs} = row;
+      suggestStockCount(row, row.enlargedNumberOptions, pack.counts);
+      if (countCandidate !== undefined && countCandidate !== row.countCandidate) {
+        row.count = null;
+        row.countCandidate = countCandidate;
         row.glyphs = glyphs;
+      }
+      if (row.countCandidate === undefined) {
+        const shared = sharedStockCandidate(row.numberOptions ?? [], row.enlargedNumberOptions, pack.counts);
+        if (shared) {
+          row.countCandidate = shared.value;
+          row.glyphs = shared.glyphs;
+        }
       }
     }
   }
@@ -557,6 +598,11 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
         const number = numberCanvas.getContext('2d')!.getImageData(0, 0, numberCanvas.width, numberCanvas.height);
         reading.numberPreview = numberCanvas.toDataURL('image/png');
         reading.numberOptions = numberGlyphAlternatives(number);
+        if (source.h < 64) {
+          const enlarged = crop(bitmap, source, Math.max(1, Math.round(source.w * 64 / source.h)), 64);
+          reading.enlargedNumberOptions = numberGlyphAlternatives(enlarged.getContext('2d')!
+            .getImageData(0, 0, enlarged.width, enlarged.height));
+        }
         const fixed = crop(bitmap, original(digits), digits.w, digits.h).getContext('2d')!;
         try {
           reading.glyphs = extractCountGlyphs(fixed.getImageData(0, 0, digits.w, digits.h).data);
@@ -572,6 +618,8 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
           x: card.x + Math.round(card.w * .055), y: card.y + Math.round(card.h * .04),
           w: Math.round(card.w * .18), h: Math.round(card.h * .18),
         });
+        const classCore = original({x:card.x + card.w * .055, y:card.y + card.h * .055, w:card.w * .18, h:card.h * .17});
+        portrait.classIcon = localImageFeature(crop(bitmap, classCore, 32, 32));
         // Portraits are framed differently in standalone icons and cards with a level banner.
         const iconCrops = [
           [.13, .16, .74, .28], [.13, .23, .74, .28], [.13, .30, .74, .28],

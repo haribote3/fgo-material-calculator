@@ -8,6 +8,7 @@ import { readVerifiedLearning, verifiedServantUpdates } from './verification-lea
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import { combineMaterialNames, materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import { atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
+import { loadAtlasClassIcons, type AtlasClassIcon } from './servant-class.js';
 import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
 import type { Reference } from './recognition-core.js';
 import type { Screen } from './layout-core.js';
@@ -73,6 +74,7 @@ let reviewEpoch = 0, backgroundReview = Promise.resolve(), reviewScheduled = fal
 let servantRefreshPending = false, servantRefreshRunning = false;
 let atlasFaces: Reference[] = [], atlasPeople: NamedEntry[] = [];
 let atlasClasses: Record<string, string> = {};
+let atlasClassIcons: AtlasClassIcon[] = [];
 let atlasFaceRequest: AbortController | undefined, atlasFacesStarted = false, atlasFacesPartial = false;
 let atlasFaceMessage = '', atlasFaceRetryNeeded = false;
 const atlasFacePreference = 'fgo-preload-atlas-faces';
@@ -148,7 +150,7 @@ function queueReviewEdit(row: Reading) {
         (!reading.code || (reading.screen === 'items' ? reading.count === null : reading.values.some(value => value === null))));
       const output = await reviewInWorker({
         learning, verified: verifiedLearning, edits, pending: rows.map(smallReading),
-        atlasFaces: edits.some(row => row.screen !== 'items') ? atlasFaces : undefined, atlasFacesPartial, atlasClasses,
+        atlasFaces: edits.some(row => row.screen !== 'items') ? atlasFaces : undefined, atlasFacesPartial, atlasClasses, atlasClassIcons,
       });
       if (epoch !== reviewEpoch) continue;
       learning = output.learning;
@@ -172,6 +174,7 @@ function queueReviewEdit(row: Reading) {
               (target.candidateIds ?? []).join() !== (reading.candidateIds ?? []).join();
             target.candidateIds = reading.candidateIds;
             target.suggestedCode = reading.suggestedCode;
+            target.exactReference = reading.exactReference;
           }
           target.readLevels = reading.readLevels;
           target.outlineScreen = reading.outlineScreen;
@@ -199,7 +202,7 @@ async function refreshLoadedServantNames() {
     if (!rows.length) return;
     const snapshot = rows.map(smallReading);
     const {pending} = await reviewInWorker({
-      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true, atlasFaces, atlasFacesPartial, atlasClasses,
+      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true, atlasFaces, atlasFacesPartial, atlasClasses, atlasClassIcons,
     });
     if (epoch !== reviewEpoch) return;
     let changed = false;
@@ -214,6 +217,7 @@ async function refreshLoadedServantNames() {
       row.code = update.code;
       row.suggestedCode = update.suggestedCode;
       row.candidateIds = update.candidateIds;
+      row.exactReference = update.exactReference;
     }
     if (changed) {
       refreshReadingView();
@@ -256,6 +260,9 @@ async function loadAtlasFaces() {
   try { localStorage.setItem(atlasFacePreference, 'true'); } catch { /* Browsers may block storage. */ }
   atlasFacesStarted = true;
   const request = new AbortController();
+  const classRequest = new AbortController();
+  const classTimeout = setTimeout(() => classRequest.abort(), 10000);
+  const classes = atlasClassIcons.length ? Promise.resolve(atlasClassIcons) : loadAtlasClassIcons(classRequest.signal).catch(() => []);
   atlasFaceRequest = request;
   atlasFaceStatus('Atlas Academyの顔見本を準備中…');
   try {
@@ -273,13 +280,17 @@ async function loadAtlasFaces() {
       if (partial) applyAtlasFaces(partial, true);
       atlasFaceStatus(`Atlas Academyの顔見本を取得中 ${fmt(finished)} / ${fmt(total)}`);
     }, request.signal);
+    const icons = await classes;
     if (request.signal.aborted) return;
+    atlasClassIcons = icons;
     atlasFaceStatus(result.missing ? `顔見本${fmt(result.missing)}枚を取得できませんでした。` :
       'Atlas Academyの顔見本を読み込みました。', !!result.missing);
     applyAtlasFaces(result.references, result.partial);
   } catch (error) {
     if (!request.signal.aborted) atlasFaceStatus(errorText(error), true);
   } finally {
+    clearTimeout(classTimeout);
+    classRequest.abort();
     if (atlasFaceRequest === request) atlasFaceRequest = undefined;
     renderFaceStatus();
   }
@@ -478,9 +489,8 @@ function showReview() {
   if (items) void readItemNames();
 }
 
-let materialOcrRunning = false;
 let materialIcons: ReturnType<typeof loadMaterialIcons> | undefined;
-let materialAutoPass: Promise<void> | undefined;
+let materialScan: Promise<void> | undefined;
 const namesChecked = new WeakSet<Reading>();
 const ignoredItems = new WeakSet<Reading>();
 type ItemReading = Extract<Reading, {screen: 'items'}>;
@@ -492,14 +502,19 @@ function materialRowOrder(row: Reading) {
   if (row.screen !== 'items') return 0;
   return materialOrder(itemDirectory.get(recognizedCode(row) || row.materialCandidateIds?.[0] || '')?.background);
 }
-async function readItemNames() {
-  if (materialOcrRunning) return;
+function readItemNames(): Promise<void> | undefined {
+  if (materialScan) return materialScan;
   const pending = allRows().filter((row): row is ItemReading =>
     row.screen === 'items' && !!(row.atlasIcon || row.namePreview) && !recognizedCode(row) && !namesChecked.has(row));
   if (!pending.length && (itemDirectory.size || !allRows().some(row => row.screen === 'items'))) return;
-  materialOcrRunning = true;
+  materialScan = scanItemNames(pending).then(completed => {
+    materialScan = undefined;
+    if (completed) return readItemNames();
+  });
+  return materialScan;
+}
+async function scanItemNames(pending: ItemReading[]) {
   let worker: Awaited<ReturnType<typeof startMaterialNameOcr>> | undefined;
-  let failed = false;
   const status = (message: string, error = false) => {
     el('itemNameStatus').hidden = reviewKind !== 'items' || !message;
     setStatus('itemNameStatus', message, error);
@@ -535,8 +550,8 @@ async function readItemNames() {
       }
     };
     const needsText = (row: ItemReading) => !!row.namePreview && !recognizedCode(row) && !namesChecked.has(row);
-    const autoPass = directory.then(async entries => {
-      if (!pending.some(row => row.atlasIcon)) return;
+    const entries = await directory;
+    if (pending.some(row => row.atlasIcon)) {
       status('Atlas Academyの素材アイコンを照合中…');
       materialIcons ??= loadMaterialIcons(entries);
       const references = await materialIcons;
@@ -553,21 +568,16 @@ async function readItemNames() {
       }
       if (view === 'review' && reviewKind === 'items') renderReview();
       await scanText(pending.filter(row => needsText(row) && iconCandidates.has(row)), entries);
-    });
-    materialAutoPass = autoPass;
-    await autoPass;
-    materialAutoPass = undefined;
-    await scanText(pending.filter(needsText), await directory);
+    }
+    await scanText(pending.filter(needsText), entries);
     status('');
+    return true;
   } catch {
-    failed = true;
     status('素材名を読み取れませんでした。候補一覧から選べます。', true);
+    return false;
   } finally {
-    materialAutoPass = undefined;
     if (worker) await worker.terminate().catch(() => {});
-    materialOcrRunning = false;
     if (view === 'review' && reviewKind === 'items') renderReview();
-    if (!failed) void readItemNames();
   }
 }
 
@@ -981,14 +991,15 @@ function applyScreenshots(saveReadings = true) {
 async function runCalculation(fromReview = false) {
   if (!ready || calculating || intake)
     return;
-  if (materialAutoPass) {
+  if (materialScan) {
     calculating = true;
     const status = fromReview ? 'reviewStatus' : 'calculationStatus';
     setStatus(status, '素材名の照合を待っています…');
-    await materialAutoPass.catch(() => {});
+    await materialScan.catch(() => {});
     calculating = false;
     setStatus(status, '');
     if (view === 'review') renderReview();
+    if (intake) return;
   }
   const {snapshot, skipped, conflicts} = applyScreenshots();
   if (!snapshot.individuals.length) {

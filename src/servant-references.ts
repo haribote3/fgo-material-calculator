@@ -4,7 +4,7 @@ import { featureDistances, MAX_REFS, validateLibrary, type Feature, type Rect, t
 
 export type PortraitFeatures = {
   centered: Feature; legacy: Feature; exchange?: readonly Feature[]; iconRegions?: readonly Feature[]; classEmblem?: Feature;
-  alignedRegions?: readonly Feature[];
+  alignedRegions?: readonly Feature[]; classIcon?: Feature;
 };
 export type ServantReferences = { schemaVersion: 2; kind: 'servant'; centered: Reference[]; legacy: Reference[] };
 export type ServantCandidate = { id: string; distance: number };

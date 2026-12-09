@@ -166,3 +166,19 @@ test('a class mark needs two distinct confident servants before it can resolve a
   assert.equal(run([15, 78, 146]).suggestedCode, '3');
   assert.equal(run([15, 78, 148]).suggestedCode, undefined);
 });
+
+test('an independent class icon vetoes an automatic face match from a different class', () => {
+  const portrait = {...close, rgb:Array.from({length:192}, (_, i) => (i % 24) * 6)};
+  const similar = {...portrait, rgb:portrait.rgb.map(value => value + 38)};
+  const sword = feature(9, 60);
+  const bow = feature(29, 185);
+  const row = {screen:'normal', code:'', verified:false, values:[1,1,1],
+    portrait:{centered:portrait, legacy:portrait, classEmblem:sword, classIcon:sword}};
+  const refs = [ref('1', ATLAS_PILOT_VARIANT_PREFIX+'1', similar), ref('2', ATLAS_PILOT_VARIANT_PREFIX+'2', portrait)];
+  const run = icons => runReviewWork({learning:emptyLearning(), verified:emptyLearning(), edits:[],
+    pending:[structuredClone(row)], servantNamesOnly:true, atlasFaces:refs, atlasClasses:{'1':'剣','2':'弓'}, atlasClassIcons:icons}).pending[0];
+  assert.equal(run([]).suggestedCode, '2');
+  const withIcon = run([{classLabel:'剣',feature:sword}, {classLabel:'弓',feature:bow}]);
+  assert.equal(withIcon.suggestedCode, undefined);
+  assert.deepEqual(withIcon.candidateIds, ['1']);
+});
