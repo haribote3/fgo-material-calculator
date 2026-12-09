@@ -122,6 +122,7 @@ button:active:not(:disabled), .button:active {
   padding: 1.45rem .7rem;
 }
 .navigation a {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: .16rem;
@@ -144,6 +145,15 @@ button:active:not(:disabled), .button:active {
 .navigation a[aria-current=page] {
   background: var(--primary-container);
   color: var(--on-primary-container);
+}
+.navigation .review-nav-update {
+  position: absolute;
+  top: .35rem;
+  right: .55rem;
+  width: .55rem;
+  height: .55rem;
+  border-radius: 50%;
+  background: var(--error);
 }
 main {
   padding: 2.15rem clamp(1rem,3.5vw,3.4rem) 4rem;
@@ -261,11 +271,33 @@ p {
   background: var(--surface);
   border-color: var(--line);
   color: var(--muted);
+  gap: .3rem;
 }
 .switcher button[aria-pressed=true] {
   background: var(--primary-container);
   border-color: var(--primary-container);
   color: var(--on-primary-container);
+}
+.review-tab-count {
+  min-width: 1.25rem;
+  padding: .05rem .25rem;
+  border-radius: 999px;
+  background: var(--error-container);
+  color: var(--on-error-container);
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+}
+.review-tab-count.has-update {
+  background: var(--error);
+  color: var(--on-error);
+}
+.review-updates {
+  margin: .4rem 0 .7rem;
+  padding: .45rem .7rem;
+  border-radius: 8px;
+  background: var(--error-container);
+  color: var(--on-error-container);
+  font-size: .88rem;
 }
 .panel,.table-panel,.metric {
   background: var(--surface);
@@ -419,6 +451,16 @@ tbody tr:last-child td {
   background: var(--error);
   color: var(--on-error);
   font-weight: 750;
+}
+.review-added {
+  display: inline-block;
+  margin-inline-start: .25rem;
+  padding: .12rem .35rem;
+  border-radius: 6px;
+  background: var(--error-container);
+  color: var(--on-error-container);
+  font-size: .78rem;
+  font-weight: 700;
 }
 .review-missing {
   display: block;
@@ -874,7 +916,7 @@ dialog hr {
   }
   .switcher button {
     font-size: .86rem;
-    padding: .4rem .67rem;
+    padding: .4rem .35rem;
   }
   .heading .button,.heading>button {
     font-size: .91rem;

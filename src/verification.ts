@@ -3,7 +3,7 @@ import { isId } from './recognition-core.js';
 import { emptyServantReferences, validateServantReferences } from './servant-references.js';
 import { combineMaterialNames, materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
-import { AtlasData, readWorkflow } from './workflow-data.js';
+import { AtlasData, readWorkflow, servantDisplayName } from './workflow-data.js';
 import { emptyLearning, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Learning } from './workflow-images.js';
 import { applyVerifiedLearning, learnVerifiedCapture, parseRecognitionExamples, readVerifiedLearning } from './verification-learning.js';
 import type { SkillLevel } from './skill-core.js';
@@ -609,7 +609,7 @@ async function suggestNames() {
   namesStarted = true;
   try {
     const people = await atlas.servantList();
-    for (const {id, name} of people) names.set(id, name);
+    for (const entry of people) names.set(entry.id, servantDisplayName(entry));
     el('auditNames').replaceChildren(...people.map(({id, name}) => {
       const label = `${id} ${name.trim()}`;
       return new Option(label, label);

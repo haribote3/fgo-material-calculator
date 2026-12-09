@@ -67,6 +67,9 @@ export type Learning = {
   counts: TemplatePack;
 };
 export const emptyLearning = (): Learning => ({ servants: [], legacyServants: [], items: [], normal: emptyOutlinePack('normal'), append: emptyOutlinePack('append'), counts: emptyTemplates() });
+export function keepFaceLearning(pack: Learning): Learning {
+  return {...emptyLearning(), servants: pack.servants, legacyServants: pack.legacyServants};
+}
 export function savedServantReferences(pack: Learning) {
   return { ...emptyServantReferences(), centered: pack.servants, legacy: pack.legacyServants };
 }

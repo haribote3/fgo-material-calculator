@@ -1,5 +1,5 @@
 import { calculate, emptyPlan, materialTier, materialUses, normalizeAtlasServant, validatePlan, type Catalog, type Individual, type Level, type MaterialTier, type Plan, type Servant } from './material-core.js';
-import { atlasFaceCacheKeys, openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
+import { openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
 export const API = 'https://api.atlasacademy.io';
 export const skillModes = ['normal', 'append'] as const;
 export type SkillMode = typeof skillModes[number];
@@ -24,8 +24,32 @@ export function classLabel(value: unknown) {
   const key = value.toLowerCase();
   return key.startsWith('beast') || key.startsWith('unbeast') ? '獣' : classLabels[key];
 }
+const servantVariants: Record<string, readonly [string, string]> = {
+  '166': ['BB', 'BB'],
+  '220': ['BB', '水着BB'],
+  '424': ['岸波白野', '岸波白野（男性）'],
+  '425': ['岸波白野', '岸波白野（女性）'],
+  '457': ['エリザベート・バートリー', 'エリザベート・バートリー（★5）'],
+};
+export function servantDisplayName({id, name}: Pick<NamedEntry, 'id' | 'name'>) {
+  const variant = servantVariants[id];
+  return variant && name.normalize('NFKC') === variant[0] ? variant[1] : name;
+}
 export function servantLabel(entry: NamedEntry) {
-  return entry.classLabel ? `${entry.classLabel} ${entry.name}` : entry.name;
+  const name = servantDisplayName(entry);
+  return entry.classLabel ? `${entry.classLabel} ${name}` : name;
+}
+export function servantDirectoryLabels(entries: NamedEntry[]) {
+  const labels = entries.map(entry => servantLabel(entry));
+  const counts = new Map<string, number>();
+  for (const label of labels) {
+    const key = label.normalize('NFKC');
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return new Map(entries.map(({id}, index) => {
+    const label = labels[index];
+    return [id, counts.get(label.normalize('NFKC'))! > 1 ? `${label}（No.${id}）` : label];
+  }));
 }
 const servantClassOrder = [...'剣弓槍騎術殺狂裁讐月分降詐獣盾'];
 export function servantClassRank(label?: string) {
@@ -246,7 +270,7 @@ export async function readWorkflow(): Promise<{
     db.close();
   }
 }
-export async function saveWorkflow(plan: Plan, learning: unknown, clearVerifiedLearning = false, scope?: SkillScope) {
+export async function saveWorkflow(plan: Plan, learning: unknown, resetVerifiedLearning?: (previous: unknown) => unknown, scope?: SkillScope) {
   const db = await openPlannerDb();
   try {
     const tx = db.transaction(PLANNER_STORE, 'readwrite');
@@ -254,10 +278,12 @@ export async function saveWorkflow(plan: Plan, learning: unknown, clearVerifiedL
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
       const store = tx.objectStore(PLANNER_STORE);
-    store.put({ plan, learning, scope }, SAVE_KEY);
-      if (clearVerifiedLearning) {
-        store.delete(VERIFIED_LEARNING_ENTRY);
-        store.delete(atlasFaceCacheKeys());
+      store.put({ plan, learning, scope }, SAVE_KEY);
+      if (resetVerifiedLearning) {
+        const read = store.get(VERIFIED_LEARNING_ENTRY);
+        read.onsuccess = () => {
+          if (read.result !== undefined) store.put(resetVerifiedLearning(read.result), VERIFIED_LEARNING_ENTRY);
+        };
       }
     });
   }

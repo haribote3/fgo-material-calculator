@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeAtlasCatalog,normalizeAtlasServant,validateCatalog,validatePlan,calculate,emptyPlan} from '../dist/material-core.js';
-import {AtlasData,applySkillReadings,highestSkillLevels,servantLabel,workflowPlan} from '../dist/workflow-data.js';
+import {AtlasData,applySkillReadings,highestSkillLevels,servantDirectoryLabels,servantLabel,workflowPlan} from '../dist/workflow-data.js';
 const mat={id:90001,name:'Synthetic A',type:'skillLvUp',itemSelects:[]},lore={id:90003,name:'Synthetic lore',type:'skillLvUp'},coin={id:90002,name:'Synthetic coin',type:'svtCoin'};
 const step=(qp,items)=>({qp,items});
 const cost=(item,amount)=>({item,amount});
@@ -10,6 +10,23 @@ const catalog=(x=make(),allowed=[90001])=>normalizeAtlasCatalog(x,allowed,'synth
 const person=(overrides={})=>({individualId:'one',collectionNo:'90001',normal:[1,9,10],append:[0,1,9,10,0],normalTargets:[3,10,10],appendTargets:[2,null,10,null,null],...overrides});
 const plan=(people=[person()],stock={90001:5,90002:100,90003:0},qp=5000)=>({schemaVersion:1,individuals:people,stock,qp});
 const resource=(r,i)=>r.resources.find(x=>x.id===String(i));
+test('servant labels distinguish same-class names and keep the original collection numbers', () => {
+  const entries = [
+    {id:'166', name:'ＢＢ', classLabel:'月'}, {id:'220', name:'BB', classLabel:'月'},
+    {id:'424', name:'岸波白野', classLabel:'月'}, {id:'425', name:'岸波白野', classLabel:'月'},
+    {id:'18', name:'エリザベート・バートリー', classLabel:'槍'},
+    {id:'457', name:'エリザベート・バートリー', classLabel:'槍'},
+    {id:'90001', name:'同名', classLabel:'剣'}, {id:'90002', name:'同名', classLabel:'剣'},
+  ];
+  const labels = servantDirectoryLabels(entries);
+  assert.equal(labels.get('166'), '月 BB');
+  assert.equal(labels.get('220'), '月 水着BB');
+  assert.equal(labels.get('424'), '月 岸波白野（男性）');
+  assert.equal(labels.get('425'), '月 岸波白野（女性）');
+  assert.equal(labels.get('457'), '槍 エリザベート・バートリー（★5）');
+  assert.equal(labels.get('90001'), '剣 同名（No.90001）');
+  assert.equal(new Set(labels.values()).size, entries.length);
+});
 test('workflow keeps an observed locked append slot distinct from level one through backup',()=>{
   const input=emptyPlan();
   applySkillReadings(input,[{code:'90001',mode:'append',values:[0,1,9,10,0]}]);

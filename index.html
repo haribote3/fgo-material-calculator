@@ -13,7 +13,7 @@
   <div class="app-shell">
     <nav class="navigation" aria-label="メインメニュー">
       <a href="#import" data-view="import"><span aria-hidden="true">▧</span>スクショ取込</a>
-      <a href="#review" data-view="review"><span aria-hidden="true">☷</span>読み取り結果</a>
+      <a href="#review" data-view="review"><span aria-hidden="true">☷</span>読み取り結果<span id="reviewNavUpdate" class="review-nav-update" aria-hidden="true" hidden></span></a>
       <a href="#goals" data-view="goals"><span aria-hidden="true">⚑</span>育成目標</a>
       <a href="#results" data-view="results"><span aria-hidden="true">∑</span>計算結果</a>
     </nav>
@@ -44,10 +44,10 @@
         </div>
         <p id="reviewStatus" class="status" role="status"></p>
         <div id="reviewTabs" class="switcher" aria-label="表示する結果">
-          <button data-kind="servant" type="button">サーヴァント</button>
-          <button data-kind="normal" type="button">通常スキル</button>
-          <button data-kind="append" type="button">アペンド</button>
-          <button data-kind="items" type="button">素材</button>
+          <button data-kind="servant" type="button">サーヴァント<span class="review-tab-count" hidden></span></button>
+          <button data-kind="normal" type="button">通常スキル<span class="review-tab-count" hidden></span></button>
+          <button data-kind="append" type="button">アペンド<span class="review-tab-count" hidden></span></button>
+          <button data-kind="items" type="button">素材<span class="review-tab-count" hidden></span></button>
         </div>
         <p id="itemNameStatus" class="status" role="status" hidden></p>
         <p id="atlasFaceStatus" class="status" role="status" hidden></p>
@@ -56,6 +56,7 @@
           <p id="reviewCounts"></p>
           <label class="filter-check"><input type="checkbox" id="reviewOnlyPending" aria-controls="reviewTable">要確認だけ表示</label>
         </div>
+        <p id="reviewUpdates" class="review-updates" role="status" hidden></p>
         <div id="reviewTable" class="table-panel"></div>
         <p class="review-note">未開放のスキルはLv.1として計算します。</p>
       </section>
@@ -100,7 +101,7 @@
   <dialog id="preferences" aria-labelledby="settingsTitle">
     <div class="dialog-head"><h2 id="settingsTitle">設定</h2><button id="closeSettings" class="quiet" type="button">閉じる</button></div>
     <h3>保存データ</h3>
-    <p>計画はこのブラウザに自動保存し、次回開いたときに復元します。</p>
+    <p>計画はこのブラウザに自動保存し、次回開いたときに復元します。保存データを削除しても顔見本は残ります。</p>
     <div class="row-actions"><button id="backupOut" class="secondary" type="button">計画JSONを書き出す</button><button id="backupPick" class="secondary" type="button">計画JSONを読み込む</button><input id="backupIn" type="file" accept=".json,application/json" hidden></div>
     <p id="settingsStatus" class="status" role="status"></p>
     <button id="deleteSaved" class="quiet danger" type="button">保存データを削除</button>
@@ -124,7 +125,7 @@
     <p><a href="https://x.com/syosinsya_3" target="_blank" rel="noopener noreferrer">X（Twitter）で連絡する @syosinsya_3</a></p>
     <hr>
     <h3>出典とライセンス</h3>
-    <p>FGOスキル素材計算は非公式・非営利のツールです。</p>
+    <p>FGOスキル素材計算は非公式のツールです。</p>
     <ul><li><a href="https://api.atlasacademy.io/export/JP/" target="_blank" rel="noreferrer">Atlas Academy の日本版データ</a> · <a href="https://atlasacademy.io/about-us/" target="_blank" rel="noreferrer">データ利用条件</a></li><li><a href="./license.txt">独自コードのMITライセンス</a> · <a href="./ocr-license.txt">日本語OCRのライセンス</a></li></ul>
   </dialog>
   <script type="module" src="./app.js"></script>

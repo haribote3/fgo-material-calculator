@@ -1,5 +1,5 @@
 """Browser integration test. No real FGO data, no external network."""
-import base64, functools, http.server, json, os, pathlib, struct, threading, zlib
+import base64, functools, http.server, json, os, pathlib, re, struct, threading, zlib
 from playwright.sync_api import sync_playwright, expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 # Synthetic Japanese label, rendered once so browser CI needs no CJK font.
@@ -724,10 +724,12 @@ try:
         extra.value.set_files([synthetic,{'name':'extra.png','mimeType':'image/png','buffer':png(variant=1)}])
         expect(app.locator('#reviewStatus')).to_contain_text('同じ画像1枚を除外')
         expect(app.locator('#reviewTable')).to_contain_text('確認済み')
-        pending=app.locator('#reviewTable .flag.review').count()
         app.locator('#reviewOnlyPending').check()
-        expect(app.locator('#reviewTable tbody tr')).to_have_count(pending)
         expect(app.locator('#reviewTable .flag:not(.review)')).to_have_count(0)
+        assert app.evaluate("""() => {
+            const count = Number(document.getElementById('reviewCounts').textContent.match(/要確認 ([0-9]+)件/)[1]);
+            return document.querySelectorAll('#reviewTable tbody tr').length === count;
+        }""")
         app.locator('#reviewOnlyPending').uncheck()
         expect(app.locator('#reviewTable')).to_contain_text('確認済み')
         app.locator('#quickCalculate').click()
@@ -812,6 +814,15 @@ try:
             app.locator(f'a[data-view="{target}"]').click()
             expect(app.locator(f'#{target}')).to_be_visible()
             assert app.evaluate('document.documentElement.scrollWidth===innerWidth'),target
+        saved_face_count=app.evaluate("""async ref => {
+            const {emptyLearning}=await import('./workflow-images.js');
+            const {readWorkflow}=await import('./workflow-data.js');
+            const {applyVerifiedLearning}=await import('./verification-learning.js');
+            await applyVerifiedLearning({...emptyLearning(), legacyServants:[ref], items:[{...ref,id:'701'}]});
+            const {learning}=await readWorkflow();
+            return learning.servants.length+learning.legacyServants.length;
+        }""",pack['references'][0])
+        assert saved_face_count>0
         app.locator('#settings').click()
         app.once('dialog',lambda d:d.accept())
         app.locator('#deleteSaved').click()
@@ -819,6 +830,13 @@ try:
         app.reload()
         app.locator('a[data-view="goals"]').click()
         expect(app.locator('#goalServant')).to_be_disabled()
+        assert app.evaluate("""async count => {
+            const {readWorkflow}=await import('./workflow-data.js');
+            const {readVerifiedLearning}=await import('./verification-learning.js');
+            const {learning}=await readWorkflow(), verified=await readVerifiedLearning();
+            return learning.servants.length+learning.legacyServants.length>=count
+                && verified.legacyServants.some(ref=>ref.id==='268') && verified.items.length===0;
+        }""",saved_face_count)
         app.locator('a[data-view="import"]').click()
         widescreen=app.evaluate("""async labelPng => {
             const label=new Image();
@@ -857,8 +875,8 @@ try:
         expect(app.locator('#servantRefsStatus')).to_contain_text('1件追加')
         with app.expect_download() as imported_face:
             app.locator('#servantRefsOut').click()
-        saved_icon=json.loads(imported_face.value.path().read_bytes())['centered'][0]
-        assert saved_icon['id']=='268' and saved_icon['variant'].startswith('face-icon:')
+        saved_faces=json.loads(imported_face.value.path().read_bytes())['centered']
+        assert any(face['id']=='268' and face['variant'].startswith('face-icon:') for face in saved_faces)
 
         # Dedicated verification page: input independent answers, export, then resume with the same files.
         routes['/export/JP/nice_item.json'].extend([
@@ -1168,6 +1186,10 @@ try:
         append_row=isolated.locator('#reviewTable tbody tr').filter(has_text='テスト139')
         expect(append_row.locator('.table-row-button')).to_have_text('テスト139')
         expect(append_row.locator('.review-confirm')).to_have_count(0)
+        isolated.locator('#reviewTabs button[data-kind="items"]').click()
+        expect(isolated.locator('#reviewCounts')).to_have_text('要確認 0件 ／ 全0件')
+        isolated.locator('#reviewTabs button[data-kind="append"]').click()
+        isolated.locator('a[data-view="import"]').click()
         mixed_items=isolated.evaluate("""async encoded => {
             const image = new Image();
             image.src = 'data:image/png;base64,' + encoded;
@@ -1202,9 +1224,16 @@ try:
         isolated.locator('#screenshots').set_input_files({
             'name':'mixed-items.png','mimeType':'image/png','buffer':base64.b64decode(mixed_items)
         })
-        isolated.locator('#reviewTabs button[data-kind="items"]').click()
+        expect(isolated.locator('#reviewNavUpdate')).to_be_visible()
+        isolated.locator('a[data-view="review"]').click()
+        items_tab=isolated.locator('#reviewTabs button[data-kind="items"]')
+        expect(items_tab).to_have_attribute('aria-pressed','false')
+        expect(items_tab).to_have_attribute('aria-label',re.compile('うち追加'))
+        items_tab.click()
+        expect(isolated.locator('#reviewUpdates')).to_contain_text('あとから要確認になった項目')
         review_items=isolated.locator('#reviewTable tbody tr')
         expect(review_items).to_have_count(3)
+        expect(review_items.first.locator('.review-added')).to_have_text('追加')
         expect(review_items.last.locator('td').nth(1)).to_have_text('')
         expect(review_items.locator('.table-row-button')).to_have_text(
             ['素材を選ぶ','架空の素材（候補）','架空の素材'],timeout=25000)
@@ -1251,6 +1280,14 @@ try:
             const {readWorkflow}=await import('./workflow-data.js');
             return !(await readWorkflow()).learning.servants.some(ref=>ref.variant.startsWith('atlas-face:'));
         }""")
+        isolated.locator('#settings').click()
+        isolated.once('dialog',lambda d:d.accept())
+        isolated.locator('#deleteSaved').click()
+        expect(isolated.locator('#settingsStatus')).to_have_text('保存データを削除しました。')
+        start=len(api_calls)
+        isolated.reload()
+        expect(isolated.locator('#importAtlasFaceStatus')).to_contain_text('Atlas Academyの顔見本を読み込みました。')
+        assert not [url for _,url,_ in api_calls[start:] if url.startswith(face_root)]
         print('PASS Atlas gallery fetches ascensions and costumes automatically, retries failures and restores its own cache')
         matching_atlas_face=isolated.evaluate("""async encoded => {
             const {inspectScreenshot, emptyLearning} = await import('./workflow-images.js');

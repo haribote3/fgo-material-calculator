@@ -1,8 +1,8 @@
 import { emptyPlan, isInventoryReviewItem, isSkillMaterial, materialOrder, type Individual, type Plan } from './material-core.js';
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
-import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, highestSkillLevels, newServant, readWorkflow, saveWorkflow, servantClassRank, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
-import { emptyLearning, faceIconReference, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Reading } from './workflow-images.js';
+import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, highestSkillLevels, newServant, readWorkflow, saveWorkflow, servantClassRank, servantDirectoryLabels, servantDisplayName, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
+import { emptyLearning, faceIconReference, inspectScreenshot, keepFaceLearning, learnRow, loadLearning, mergeLearning, savedServantReferences, type Capture, type Reading } from './workflow-images.js';
 import { reviewInWorker, smallReading } from './review-work.js';
 import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
@@ -88,7 +88,9 @@ async function refreshVerifiedLearning() {
 }
 let selected = '', revision = 0, saving: Promise<void> = Promise.resolve(), calculating = false, intake = false, ready = false;
 let view = 'import', nextPickerReview = false, manualIndex = 0;
-let reviewKind: 'servant' | 'normal' | 'append' | 'items' = 'servant';
+type ReviewKind = 'servant' | 'normal' | 'append' | 'items';
+let reviewKind: ReviewKind = 'servant';
+const reviewChanges = new Map<ReviewKind, {pending: Set<string>; added: Set<string>}>();
 const views = ['import', 'review', 'goals', 'results'];
 const allRows = () => [...captures.values()].flatMap(c => c.rows).filter(r => !excluded.has(r.key));
 const recognizedCode = (row: Reading) => row.code || row.suggestedCode || '';
@@ -98,15 +100,19 @@ const editor = el<HTMLDialogElement>('rowEditor');
 const settings = el<HTMLDialogElement>('preferences');
 const nameOf = (code: string, items = false) => (items ? materials : peopleLabels).get(code) ?? (items ? '素材名を確認' : 'サーヴァント名を確認');
 async function loadDirectory(items: boolean) {
-  const names = items ? materials : people;
   const list = await (items ? atlas.itemList() : atlas.servantList());
-  for (const entry of list) {
-    names.set(entry.id, entry.name);
-    if (items) itemDirectory.set(entry.id, entry);
-    else {
-      if (entry.classLabel) peopleClasses.set(entry.id, entry.classLabel);
-      peopleLabels.set(entry.id, servantLabel({...entry, classLabel:entry.classLabel ?? atlasClasses[entry.id]}));
+  if (items) {
+    for (const entry of list) {
+      materials.set(entry.id, entry.name);
+      itemDirectory.set(entry.id, entry);
     }
+  } else {
+    for (const entry of list) {
+      people.set(entry.id, servantDisplayName(entry));
+      if (entry.classLabel) peopleClasses.set(entry.id, entry.classLabel);
+    }
+    const labels = servantDirectoryLabels(list.map(entry => ({...entry, classLabel: entry.classLabel ?? atlasClasses[entry.id]})));
+    for (const [id, label] of labels) peopleLabels.set(id, label);
   }
   return list;
 }
@@ -130,8 +136,9 @@ function syncScope() {
 }
 function save(clearVerifiedLearning = false) {
   const snapshot = structuredClone(plan), references = learning, scope = savedScope;
+  const resetVerified = clearVerifiedLearning ? (previous: unknown) => keepFaceLearning(loadLearning(previous)) : undefined;
   setStatus('saveStatus', '保存中…');
-  saving = saving.catch(() => { }).then(() => saveWorkflow(snapshot, references, clearVerifiedLearning, scope));
+  saving = saving.catch(() => { }).then(() => saveWorkflow(snapshot, references, resetVerified, scope));
   const current = saving;
   current.then(() => { if (current === saving)
     setStatus('saveStatus', '自動保存済み'); }, () => { if (current === saving)
@@ -209,7 +216,7 @@ async function refreshLoadedServantNames() {
     for (const [i, row] of rows.entries()) {
       const previous = snapshot[i], update = pending[i];
       if (row.screen === 'items' || update.screen === 'items' || previous.screen === 'items' ||
-          row.verified || appliedRows.has(row) || excluded.has(row.key)) continue;
+          row.verified || row.nameVerified || appliedRows.has(row) || excluded.has(row.key)) continue;
       if (row.code !== previous.code || row.suggestedCode !== previous.suggestedCode ||
           (row.candidateIds ?? []).join() !== (previous.candidateIds ?? []).join()) continue;
       changed ||= row.code !== update.code || row.suggestedCode !== update.suggestedCode ||
@@ -272,10 +279,12 @@ async function loadAtlasFaces() {
         atlasPeople = directory;
         atlasClasses = Object.fromEntries(directory.flatMap(entry => entry.classLabel ? [[entry.id, entry.classLabel]] : []));
         for (const entry of directory) {
-          if (!people.has(entry.id)) people.set(entry.id, entry.name);
-          if (!peopleClasses.has(entry.id)) peopleLabels.set(entry.id, servantLabel(entry));
+          if (!people.has(entry.id)) people.set(entry.id, servantDisplayName(entry));
         }
-        if (view === 'review') renderReview();
+        for (const [id, label] of servantDirectoryLabels(directory)) {
+          if (!peopleClasses.has(id)) peopleLabels.set(id, label);
+        }
+        refreshReviewIndicators();
       }
       if (partial) applyAtlasFaces(partial, true);
       atlasFaceStatus(`Atlas Academyの顔見本を取得中 ${fmt(finished)} / ${fmt(total)}`);
@@ -303,6 +312,7 @@ function matchAtlasFaces(rows = allRows()) {
 function dirty(clearVerifiedLearning = false) { revision++; result = null; save(clearVerifiedLearning); }
 function refreshReadingView() {
   if (view === 'review') showReview();
+  else refreshReviewIndicators();
   if (view === 'goals' && !el('goals').contains(document.activeElement)) renderGoals();
 }
 function showView(target: string) {
@@ -358,8 +368,7 @@ function renderCaptures() {
         void reconsider(c, select.value as Screen); };
       row.append(labelled('画面種別の候補', select));
     }
-    const remove = button('削除', () => { captures.delete(c.sha); renderCaptures(); if (view === 'review')
-      renderReview(); }, 'quiet');
+    const remove = button('削除', () => { captures.delete(c.sha); renderCaptures(); refreshReviewIndicators(); }, 'quiet');
     remove.disabled = intake;
     row.append(remove);
     return row;
@@ -438,6 +447,8 @@ async function importFiles(files: File[], fromReview: boolean) {
     if (allRows().some(row => row.screen === 'items')) void readItemNames();
     if (view === 'review')
       showReview();
+    else
+      refreshReviewIndicators();
     if (view === 'goals')
       renderGoals();
     matchAtlasFaces();
@@ -451,9 +462,9 @@ function manualRow(c: Capture) {
   const base = { key, source: c.file.name, sha: c.sha, row: -1, column: manualIndex, preview: c.preview, code: '', count: null, verified: false };
   const row: Reading = c.screen === 'items' ? { ...base, screen: c.screen, values: [] }
     : { ...base, screen: c.screen, values: Array(slotCount[c.screen === 'normal' ? 'normal' : 'append']).fill(null) };
-  showEditor([row], () => { c.rows.push(row); renderCaptures(); });
+  showEditor([row], () => { c.rows.push(row); renderCaptures(); refreshReviewIndicators(); });
 }
-function displayKind(kind: typeof reviewKind, rows: Reading[]) {
+function displayKind(kind: ReviewKind, rows: Reading[]) {
   return rows.filter(row => kind === 'items' ? row.screen === 'items' && acceptedMaterial(row) : row.screen !== 'items' && (kind === 'servant' || modeOf(row) === kind));
 }
 function groupRows(rows: Reading[]) {
@@ -490,7 +501,7 @@ function showReview() {
   const items = reviewKind === 'items';
   if (!items && !people.size && displayKind(reviewKind, allRows()).some(row =>
     row.screen !== 'items' && (row.code || row.candidateIds?.length))) {
-    void loadDirectory(false).then(() => { if (view === 'review') renderReview(); }).catch(() => {});
+    void loadDirectory(false).then(() => refreshReviewIndicators()).catch(() => {});
   }
   prefetch(allRows().filter(row => row.screen !== 'items').map(recognizedCode).filter(code => code && !removedServants.has(code)));
   if (items) void readItemNames();
@@ -553,7 +564,7 @@ async function scanItemNames(pending: ItemReading[]) {
           else if (text.exact && text.ids.length && !reviewIds(text.ids).length && !reviewIds(visual).length)
             ignoredItems.add(row);
         }
-        if (view === 'review' && reviewKind === 'items' && (i === 0 || (i + 1) % 4 === 0)) renderReview();
+        if (i === 0 || (i + 1) % 4 === 0) refreshReviewIndicators('items');
       }
     };
     const needsText = (row: ItemReading) => !!row.namePreview && !recognizedCode(row) && !namesChecked.has(row);
@@ -573,7 +584,7 @@ async function scanItemNames(pending: ItemReading[]) {
           row.materialCandidateIds = reviewIds(candidates);
         }
       }
-      if (view === 'review' && reviewKind === 'items') renderReview();
+      refreshReviewIndicators('items');
       await scanText(pending.filter(row => needsText(row) && iconCandidates.has(row)), entries);
     }
     await scanText(pending.filter(needsText), entries);
@@ -584,7 +595,7 @@ async function scanItemNames(pending: ItemReading[]) {
     return false;
   } finally {
     if (worker) await worker.terminate().catch(() => {});
-    if (view === 'review' && reviewKind === 'items') renderReview();
+    refreshReviewIndicators('items');
   }
 }
 
@@ -602,8 +613,9 @@ function directoryPicker(items: boolean, initialCode = '') {
   let list: NamedEntry[] = [];
   let selectedCode = initialCode;
   input.value = names.get(initialCode) ?? (items ? '' : initialCode);
+  const choiceLabel = (entry: NamedEntry) => items ? entry.name : peopleLabels.get(entry.id) ?? servantLabel(entry);
   const draw = (entries: NamedEntry[], emptyLabel = '該当する候補がありません') => {
-    choices.replaceChildren(...entries.map(entry => new Option(items ? entry.name : servantLabel(entry), entry.id)));
+    choices.replaceChildren(...entries.map(entry => new Option(choiceLabel(entry), entry.id)));
     choices.disabled = entries.length === 0;
     if (!entries.length)
       choices.append(new Option(emptyLabel, '', true, true));
@@ -612,7 +624,8 @@ function directoryPicker(items: boolean, initialCode = '') {
   };
   const filter = () => {
     const query = normalize(input.value);
-    draw(list.filter(entry => normalize(servantLabel(entry)).includes(query) || (!items && entry.id.startsWith(query))));
+    draw(list.filter(entry => normalize(choiceLabel(entry)).includes(query) ||
+      (!items && (normalize(entry.name).includes(query) || entry.id.startsWith(query)))));
   };
   draw([], '読み込み中…');
   input.oninput = () => {
@@ -650,7 +663,8 @@ function directoryPicker(items: boolean, initialCode = '') {
     },
     code() {
       const raw = normalize(input.value);
-      const matches = list.filter(entry => normalize(entry.name) === raw || normalize(servantLabel(entry)) === raw);
+      const labelled = list.filter(entry => normalize(choiceLabel(entry)) === raw || normalize(names.get(entry.id) ?? '') === raw);
+      const matches = labelled.length ? labelled : list.filter(entry => normalize(entry.name) === raw);
       const code = selectedCode || (!items && raw.match(/^\d+(?=\s|$)/)?.[0]) || (matches.length === 1 ? matches[0].id : '');
       const item = items ? itemDirectory.get(code) : undefined;
       if (!isId(code) || items && (!item || !isInventoryReviewItem(item))) {
@@ -678,13 +692,70 @@ function readingThumbnails(row: Reading) {
   return strip;
 }
 
+function reviewEntries(kind: ReviewKind, rows: Reading[]) {
+  const items = kind === 'items', stats = kind === 'normal' || kind === 'append';
+  const names = items ? materials : peopleLabels;
+  return groupRows(displayKind(kind, rows)).map(batch => {
+    const code = recognizedCode(batch[0]);
+    const data = items ? stockCount(batch) : stats ? highestSkillLevels(batch, kind) : null;
+    const missingName = !names.has(code);
+    const missingValue = items ? data === null : Array.isArray(data) ? data.includes(null) :
+      skillModes.some(mode => {
+        const matching = batch.filter(row => modeOf(row) === mode);
+        return matching.length > 0 && highestSkillLevels(matching, mode).includes(null);
+      });
+    const row = batch.find(entry => entry.verified || entry.nameVerified) ?? batch[0];
+    const candidate = firstNameCandidate(row);
+    const candidateName = !code && candidate ? names.get(candidate) : undefined;
+    const priority = missingName ? Number(!!candidateName) : missingValue ? 2 : 3;
+    return {batch, code, data, row, candidate, candidateName, missingName, missingValue, priority,
+      order: items && (!missingName || candidateName) ? materialRowOrder(row) : 0,
+      issues: batch.flatMap(({key}) => [
+        ...(missingName ? [`${key}:name`] : []),
+        ...(missingValue ? [`${key}:value`] : []),
+      ])};
+  });
+}
+
+function updateReviewTabs(rows: Reading[], opened?: ReviewKind) {
+  let selected: (ReturnType<typeof reviewEntries>[number] & { added: boolean })[] = [];
+  let hasUpdates = false;
+  for (const tab of el('reviewTabs').querySelectorAll<HTMLButtonElement>('button[data-kind]')) {
+    const kind = tab.dataset.kind as ReviewKind;
+    const entries = reviewEntries(kind, rows);
+    const previous = reviewChanges.get(kind);
+    const pending = new Set(entries.flatMap(entry => entry.issues));
+    const added = new Set(previous ? [...pending].filter(key => previous.added.has(key) || !previous.pending.has(key)) : []);
+    if (previous || opened === kind) reviewChanges.set(kind, {pending, added});
+    const marked = entries.map(entry => ({...entry, added:entry.issues.some(key => added.has(key))}));
+    const count = entries.filter(entry => entry.issues.length).length;
+    const recent = marked.filter(entry => entry.added).length;
+    const badge = tab.querySelector<HTMLElement>('.review-tab-count')!;
+    badge.hidden = !count;
+    badge.textContent = recent ? `${count}＋` : String(count);
+    badge.classList.toggle('has-update', recent > 0);
+    const title = tab.firstChild!.textContent!.trim();
+    tab.setAttribute('aria-label', `${title}、要確認 ${count}件${recent ? `、うち追加 ${recent}件` : ''}`);
+    tab.setAttribute('aria-pressed', String(kind === reviewKind));
+    hasUpdates ||= recent > 0;
+    if (opened === kind) selected = marked;
+  }
+  const notice = el('reviewNavUpdate');
+  notice.hidden = !hasUpdates;
+  notice.parentElement!.setAttribute('aria-label', hasUpdates ? '読み取り結果、あとから追加された要確認あり' : '読み取り結果');
+  return selected;
+}
+
+function refreshReviewIndicators(kind?: ReviewKind) {
+  if (view === 'review' && (!kind || kind === reviewKind)) renderReview();
+  else if (view === 'review' || reviewChanges.size) updateReviewTabs(allRows());
+}
+
 function renderReview() {
-  const rows = allRows(), visible = displayKind(reviewKind, rows), groups = groupRows(visible);
-  for (const tab of el('reviewTabs').querySelectorAll<HTMLButtonElement>('button'))
-    tab.setAttribute('aria-pressed', String(tab.dataset.kind === reviewKind));
+  const rows = allRows();
+  const reviewed = updateReviewTabs(rows, reviewKind);
   const root = el('reviewTable');
   const items = reviewKind === 'items', stats = reviewKind === 'normal' || reviewKind === 'append';
-  const names = items ? materials : peopleLabels;
   el('itemNameStatus').hidden = !items || !el('itemNameStatus').textContent;
   renderFaceStatus();
   const count = stats ? slotCount[reviewKind as SkillMode] : 0;
@@ -698,28 +769,18 @@ function renderReview() {
   }
   headers.push('状態', '操作');
   columns.push('review-state', 'review-operations');
-  const reviewed = groups.map(batch => {
-    const code = recognizedCode(batch[0]);
-    const data = items ? stockCount(batch) : stats ? highestSkillLevels(batch, reviewKind as SkillMode) : null;
-    const missingName = !names.has(code);
-    const missingValue = items ? data === null : Array.isArray(data) ? data.includes(null) :
-      skillModes.some(mode => {
-        const matching = batch.filter(row => modeOf(row) === mode);
-        return matching.length > 0 && highestSkillLevels(matching, mode).includes(null);
-      });
-    const row = batch.find(entry => entry.verified || entry.nameVerified) ?? batch[0];
-    const candidate = firstNameCandidate(row);
-    const candidateName = !code && candidate ? names.get(candidate) : undefined;
-    const priority = missingName ? Number(!!candidateName) : missingValue ? 2 : 3;
-    return {batch, code, data, row, candidate, candidateName, missingName, missingValue, priority,
-      order: items && (!missingName || candidateName) ? materialRowOrder(row) : 0};
-  }).sort((a, b) => a.priority - b.priority || a.order - b.order);
-  const pending = reviewed.filter(entry => entry.priority < 3);
-  el('reviewCounts').textContent = `要確認 ${pending.length}件 ／ 全${groups.length}件`;
+  reviewed.sort((a, b) => Number(b.added) - Number(a.added) || a.priority - b.priority || a.order - b.order);
+  const pending = reviewed.filter(entry => entry.issues.length);
+  el('reviewCounts').textContent = `要確認 ${pending.length}件 ／ 全${reviewed.length}件`;
+  const recent = reviewed.filter(entry => entry.added).length;
+  const updates = el('reviewUpdates');
+  const updateText = recent ? `あとから要確認になった項目が${recent}件あります。` : '';
+  updates.hidden = !recent;
+  if (updates.textContent !== updateText) updates.textContent = updateText;
   const filterPending = el<HTMLInputElement>('reviewOnlyPending').checked;
   const rendered = (filterPending ? pending : reviewed).map(entry => {
-    const {batch, code, data, row, candidate, candidateName, missingName, missingValue, priority} = entry;
-    const uncertain = priority < 3;
+    const {batch, code, data, row, candidate, candidateName, missingName, missingValue, added} = entry;
+    const uncertain = !!entry.issues.length;
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' :
       batch.some(row => row.nameVerified) ? '名前確認済み' : batch.some(row => row.code) ? '読み取り済み' : '自動照合';
     const label = code ? nameOf(code, items) : candidateName ? `${candidateName}（候補）` : `${items ? '素材' : 'サーヴァント'}を選ぶ`;
@@ -772,6 +833,7 @@ function renderReview() {
     const cells = Array.isArray(data) ? data.map(levelText) : [];
     const state = node('div');
     state.append(node('span', status, `flag${uncertain ? ' review' : ''}`));
+    if (added) state.append(node('span', '追加', 'review-added'));
     if (uncertain) {
       const unread = items ? batch.some(row => row.count !== null) ? '所持数が不一致' : '所持数未読' : 'レベル未読';
       const reasons = [missingName ? '名前未確定' : '', missingValue ? unread : ''];
@@ -785,7 +847,7 @@ function renderReview() {
     reviewTable.setAttribute('aria-label', '読み取り結果の一覧');
     root.replaceChildren(reviewTable);
   } else {
-    const message = filterPending && groups.length ? '要確認の項目はありません。' : 'この種類の読み取り結果はありません。';
+    const message = filterPending && reviewed.length ? '要確認の項目はありません。' : 'この種類の読み取り結果はありません。';
     root.replaceChildren(node('p', message, 'empty'));
   }
   const custom = plan.individuals.some(s => [...s.normalTargets, ...s.appendTargets].some(v => v !== 10));
@@ -878,7 +940,7 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
         if (onSaved)
           onSaved();
         editor.close();
-        if (view === 'review') requestAnimationFrame(() => { if (view === 'review') renderReview(); });
+        requestAnimationFrame(() => refreshReviewIndicators());
         onConfirmed?.();
       }
       catch (error) {
@@ -1191,7 +1253,9 @@ function renderResults() {
   for (const row of result.breakdown) {
     const card = node('li', '', 'servant-result');
     const head = node('div', '', 'servant-result-heading');
-    head.append(node('h3', peopleLabels.get(row.collectionNo) ?? row.name ?? 'サーヴァント名を確認'),
+    const name = peopleLabels.get(row.collectionNo) ??
+      (row.name ? servantDisplayName({id: row.collectionNo, name: row.name}) : 'サーヴァント名を確認');
+    head.append(node('h3', name),
       ' · ', node('span', `${fmt(row.qp)} QP`));
     card.append(head);
     const items = row.items.filter(item => visibleIds.has(item.id));
@@ -1357,24 +1421,23 @@ on('backupIn', 'change', async () => {
 on('deleteSaved', 'click', () => {
   if (intake)
     return;
-  if (!confirm('このブラウザの育成計画と読み取り用の参照を削除しますか？'))
+  if (!confirm('このブラウザの育成計画、取り込んだスクショ、素材・数字の読み取り用データを削除しますか？ 顔見本は保持します。'))
     return;
   plan = emptyPlan();
   scopeChoice = 'auto';
   savedScope = undefined;
-  learning = emptyLearning();
-  verifiedLearning = emptyLearning();
-  atlasFaceRequest?.abort();
-  atlasFaceRequest = undefined;
-  atlasFaces = [];
-  atlasFacesPartial = false;
-  atlasFacesStarted = false;
-  try { localStorage.removeItem(atlasFacePreference); } catch { /* Browsers may block storage. */ }
-  atlasFaceStatus('');
+  learning = keepFaceLearning(learning);
+  for (const row of allRows()) {
+    if (row.screen !== 'items' && (row.verified || row.nameVerified))
+      learnRow({...row, outline: undefined}, learning);
+  }
+  verifiedLearning = keepFaceLearning(verifiedLearning);
   reviewEpoch++;
   pendingEdits.clear();
   captures.clear();
   excluded.clear();
+  reviewChanges.clear();
+  updateReviewTabs([]);
   removedServants.clear();
   stockOverrides.clear();
   appliedRows = new WeakSet();
