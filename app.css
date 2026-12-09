@@ -258,8 +258,13 @@ p {
 .capture-row>button {
   grid-column: 4;
 }
-.capture-row .label-wrap {
+.capture-type {
   min-width: 0;
+}
+.capture-type .status:not(:empty) {
+  min-height: 0;
+  margin: .3rem 0 0;
+  font-size: .88rem;
 }
 .switcher {
   display: flex;
@@ -803,7 +808,7 @@ dialog hr {
     grid-column: 3;
     grid-row: 1;
   }
-  .capture-row .label-wrap {
+  .capture-type {
     grid-column: 2/-1;
     grid-row: 2;
   }

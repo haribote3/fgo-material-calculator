@@ -11,7 +11,6 @@ import { atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
 import { loadAtlasClassIcons, type AtlasClassIcon } from './servant-class.js';
 import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
 import type { Reference } from './recognition-core.js';
-import type { Screen } from './layout-core.js';
 import type { SkillLevel } from './skill-core.js';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const node = <K extends keyof HTMLElementTagNameMap>(tag: K, label = '', className = '') => {
@@ -65,6 +64,8 @@ const itemDirectory = new Map<string, NamedEntry>();
 const peopleLabels = new Map<string, string>();
 const peopleClasses = new Map<string, string>();
 const captures = new Map<string, Capture>();
+const captureRetryErrors = new WeakMap<Capture, string>();
+let retryingCapture: Capture | undefined;
 const excluded = new Set<string>();
 const removedServants = new Set<string>();
 const stockOverrides = new Set<string>();
@@ -348,11 +349,6 @@ function showView(target: string) {
 }
 function chooseFiles(review = false) { if (!ready || intake)
   return; nextPickerReview = review; picks.click(); }
-const typeSelect = () => {
-  const s = node('select');
-  s.append(new Option('画面の種類を選ぶ', ''), ...Object.entries(types).map(([id, label]) => new Option(label, id)));
-  return s;
-};
 function renderCaptures() {
   const cap = [...captures.values()];
   el('captures').replaceChildren(...cap.map(c => {
@@ -361,18 +357,27 @@ function renderCaptures() {
     preview.alt = '';
     const info = node('div');
     const kind = c.screen === 'exchange' ? 'append' : c.screen;
-    info.append(node('div', c.file.name, 'capture-name'), node('p', [kind && types[kind], c.message].filter(Boolean).join(' · ')));
-    if (c.screen && !c.rows.length)
-      info.append(button('画像を見て手入力', () => manualRow(c), 'quiet'));
-    row.append(preview, info);
-    if (!c.screen || !c.rows.length) {
-      const select = typeSelect();
-      select.value = kind ?? '';
-      select.disabled = intake;
-      select.onchange = () => { if (select.value)
-        void reconsider(c, select.value as Screen); };
-      row.append(labelled('画面種別の候補', select));
+    info.append(node('div', c.file.name, 'capture-name'), node('p', c.message));
+    if (c.screen && !c.rows.length) {
+      const manual = button('画像を見て手入力', () => manualRow(c), 'quiet');
+      manual.disabled = intake;
+      info.append(manual);
     }
+    const type = node('div', '', 'capture-type');
+    const select = node('select');
+    if (!kind) select.append(new Option('画面の種類を選ぶ', '', true, true));
+    select.append(...Object.entries(types).map(([id, label]) => new Option(label, id)),
+      new Option('自動判定で読み直す', 'auto'));
+    select.setAttribute('aria-label', `${c.file.name}の画面種別`);
+    select.dataset.capture = c.sha;
+    select.value = kind ?? '';
+    select.disabled = intake;
+    select.onchange = () => void reconsider(c, select.value === 'auto' ? undefined : select.value as keyof typeof types);
+    const error = captureRetryErrors.get(c);
+    const status = node('p', retryingCapture === c ? '読み直し中…' : error ?? '', `status${error ? ' error' : ''}`);
+    status.setAttribute('role', 'status');
+    type.append(select, status);
+    row.append(preview, info, type);
     const remove = button('削除', () => { captures.delete(c.sha); renderCaptures(); refreshReviewIndicators(); }, 'quiet');
     remove.disabled = intake;
     row.append(remove);
@@ -389,24 +394,50 @@ function renderCaptures() {
   el<HTMLButtonElement>('pick').disabled = intake || !ready;
   el<HTMLButtonElement>('deleteSaved').disabled = intake;
 }
-async function reconsider(c: Capture, screen: Screen) {
+async function reconsider(c: Capture, screen?: keyof typeof types) {
   if (intake)
     return;
   intake = true;
+  retryingCapture = c;
+  captureRetryErrors.delete(c);
   renderCaptures();
   try {
     const capture = await inspectScreenshot(c.file, c.sha, await refreshVerifiedLearning(), screen, true);
+    if (!capture.rows.length) {
+      captureRetryErrors.set(c, '読み直せませんでした。');
+      if (!c.rows.length && screen) {
+        c.screen = screen;
+        c.message = capture.message;
+      }
+      return;
+    }
+    if (editor.open) {
+      captureRetryErrors.set(c, '修正画面を閉じてから読み直してください。');
+      return;
+    }
+    const hasEdits = c.rows.some(row => row.verified || row.nameVerified || excluded.has(row.key));
+    const inPlan = c.rows.some(row => appliedRows.has(row));
+    if ((hasEdits || inPlan) && !confirm('この画像の確認内容を置き換えますか？ 保存済みの育成計画は保持します。'))
+      return;
+    for (const row of c.rows) excluded.delete(row.key);
     captures.set(c.sha, capture);
-    if (capture.screen === 'items' && capture.rows.length) void readItemNames();
+    revision++;
+    result = null;
+    setStatus('calculationStatus', '');
+    if (view === 'results') renderResults();
+    if (capture.screen === 'items') void readItemNames();
+    matchAtlasFaces(capture.rows);
   }
   catch (error) {
-    c.message = errorText(error);
+    captureRetryErrors.set(c, `読み直せませんでした。${errorText(error)}`);
   }
   finally {
     intake = false;
+    retryingCapture = undefined;
     renderCaptures();
+    if (view === 'import' && document.activeElement === document.body)
+      el('captures').querySelector<HTMLSelectElement>(`select[data-capture="${c.sha}"]`)?.focus({preventScroll: true});
     refreshReadingView();
-    matchAtlasFaces();
     void refreshLoadedServantNames();
   }
 }

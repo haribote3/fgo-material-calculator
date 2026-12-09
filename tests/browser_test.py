@@ -649,11 +649,13 @@ try:
         app.locator('#screenshots').set_input_files([synthetic,plain])
         expect(app.locator('#intakeStatus')).to_contain_text('2枚を追加',timeout=15000)
         expect(app.locator('#openReview')).to_be_enabled()
-        expect(app.locator('#captures')).to_contain_text('通常スキル')
         expect(app.locator('#intakeSummary')).to_have_text('読み取り完了 1枚 ／ 要確認 1枚')
-        expect(app.locator('#captures select')).to_have_count(1)
-        expect(app.locator('#captures select option')).to_have_text(
-            ['画面の種類を選ぶ','通常スキル','アペンドスキル','素材所持数'])
+        expect(app.locator('#captures select')).to_have_count(2)
+        capture_type=app.get_by_label('cards.pngの画面種別')
+        expect(capture_type).to_have_value('normal')
+        expect(capture_type.locator('option')).to_have_text(
+            ['通常スキル','アペンドスキル','素材所持数','自動判定で読み直す'])
+        expect(app.get_by_label('unknown-layout.pngの画面種別')).to_have_value('')
         assert api_calls==[]
         app.locator('#openReview').click()
         expect(app.locator('#reviewTable th.desktop-only')).to_have_count(3)
@@ -803,6 +805,13 @@ try:
         expect(unavailable.locator('.servant-result').filter(has_text='テスト140')).to_have_text('テスト140 · 3枠未計算')
         unavailable_context.close()
 
+        app.locator('a[data-view="import"]').click()
+        app.once('dialog',lambda d:d.dismiss())
+        capture_type.select_option('auto')
+        expect(capture_type).to_be_enabled()
+        expect(capture_type).to_have_value('normal')
+        app.locator('#openReview').click()
+        expect(app.locator('#reviewTable .table-row-button').filter(has_text='剣 検証サーヴァント')).to_be_visible()
         app.locator('a[data-view="import"]').click()
         app.locator('#captures article').filter(has_text='unknown-layout.png').locator('select').select_option('items')
         app.get_by_role('button',name='画像を見て手入力').click()
@@ -1452,6 +1461,51 @@ try:
         expect(fallback_app.locator('#resultData')).not_to_contain_text(opener['name'])
         fallback_workflow.close()
         print('PASS Atlas matches calculate without selecting a name, even with the name API unavailable')
+
+        retry_context=b.new_context(viewport={'width':1200,'height':900})
+        retry_context.route('**/*',app_route)
+        retry_app=retry_context.new_page()
+        retry_app.on('pageerror',lambda e:errors.append(str(e)))
+        retry_app.goto(origin+'/dist/index.html')
+        two_layouts=retry_app.evaluate("""() => {
+            const canvas=document.createElement('canvas');
+            canvas.width=1536; canvas.height=707;
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle='#143782'; ctx.fillRect(0,0,1536,707);
+            ctx.fillStyle='#ddd0ae';
+            for (const x of [319,755]) ctx.fillRect(x,116,420,126);
+            for (const y of [268,407,546]) for (let col=0;col<7;col++) {
+                ctx.fillRect(Math.floor(211+130.8*col),y,116,128);
+            }
+            return canvas.toDataURL().split(',')[1];
+        }""")
+        retry_app.locator('#screenshots').set_input_files([synthetic,{
+            'name':'retry.png','mimeType':'image/png','buffer':base64.b64decode(two_layouts)
+        }])
+        retry_type=retry_app.get_by_label('retry.pngの画面種別')
+        retry_row=retry_app.locator('#captures article').filter(has_text='retry.png')
+        expect(retry_type).to_have_value('normal')
+        expect(retry_type).to_be_enabled()
+        assert abs(retry_type.bounding_box()['y']-retry_row.get_by_role('button',name='削除').bounding_box()['y']) < 14
+        retry_type.select_option('items')
+        expect(retry_type).to_have_value('items')
+        expect(retry_type).to_be_enabled()
+        expect(retry_row.locator('.capture-type .status')).to_have_text('')
+        expect(retry_app.get_by_label('cards.pngの画面種別')).to_have_value('normal')
+        retry_type.select_option('append')
+        expect(retry_row.locator('.capture-type .status')).to_have_text('読み直せませんでした。')
+        expect(retry_type).to_have_value('items')
+        expect(retry_app.locator('#intakeSummary')).to_have_text('読み取り完了 2枚')
+        retry_app.set_viewport_size({'width':320,'height':740})
+        assert retry_type.bounding_box()['y'] > retry_row.get_by_role('button',name='削除').bounding_box()['y']
+        assert retry_app.evaluate('document.documentElement.scrollWidth===innerWidth')
+        retry_type.select_option('auto')
+        expect(retry_type).to_have_value('normal')
+        expect(retry_type).to_be_enabled()
+        expect(retry_row.locator('.capture-type .status')).to_have_text('')
+        retry_context.close()
+        print('PASS per-screenshot type changes and retry fallback at desktop and mobile widths')
+
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors
