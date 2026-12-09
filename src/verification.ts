@@ -715,7 +715,7 @@ pick('auditRefPick', 'auditRefs');
 pick('auditExamplesPick', 'auditExamplesIn');
 jsonInput('auditExamplesIn', async value => {
   await applyVerifiedLearning(parseRecognitionExamples(value));
-  status('読み取り用データを適用しました。次のスクショの読み取りから使われます。');
+  status('読み取り用データを適用しました。次の取り込みと、取り込み済みで未確定のサーヴァント名の照合に使います。');
 });
 jsonInput('auditTruthIn', async value => {
   const sheet = parseAnswerSheet(value);
@@ -872,7 +872,7 @@ el<HTMLButtonElement>('auditApplyAnswers').onclick = async () => {
     }
     if (!used) throw new Error('正解の位置と一致するカードを見つけられませんでした。');
     await applyVerifiedLearning(pack);
-    output.textContent = `${used}枚・${cards}件の正解から読み取り用データを登録しました。次のスクショの読み取りから使われます。`;
+    output.textContent = `${used}枚・${cards}件の正解から読み取り用データを登録しました。次の取り込みと、取り込み済みで未確定のサーヴァント名の照合に使います。`;
   } catch (error) {
     output.textContent = errorMessage(error);
   } finally {

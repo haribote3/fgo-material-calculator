@@ -4,7 +4,7 @@ import { isId } from './recognition-core.js';
 import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, newServant, readWorkflow, saveWorkflow, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type ReadingValues, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
 import { emptyLearning, faceIconReference, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, suggestServantIdentity, type Capture, type Reading } from './workflow-images.js';
 import { reviewInWorker, smallReading } from './review-work.js';
-import { readVerifiedLearning } from './verification-learning.js';
+import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import { materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import type { Screen } from './layout-core.js';
@@ -65,6 +65,7 @@ const removedServants = new Set<string>();
 let appliedRows = new WeakSet<Reading>();
 let scopeChoice: SkillScope | 'auto' = 'auto', savedScope: SkillScope | undefined, resultScope: SkillScope = 'normal';
 let reviewEpoch = 0, backgroundReview = Promise.resolve(), reviewScheduled = false;
+let servantRefreshPending = false, servantRefreshRunning = false;
 const pendingEdits = new Map<string, Reading>();
 let learning = emptyLearning(), plan: Plan = emptyPlan(), result: Result | null = null;
 let verifiedLearning = emptyLearning();
@@ -160,6 +161,41 @@ function queueReviewEdit(row: Reading) {
   })().catch(() => setStatus('reviewStatus', '修正は保持しました。読み取り候補の更新に失敗しました。', true))
     .finally(() => { reviewScheduled = false; });
 }
+async function refreshLoadedServantNames() {
+  if (!servantRefreshPending || servantRefreshRunning || intake) return;
+  servantRefreshPending = false;
+  servantRefreshRunning = true;
+  const epoch = reviewEpoch;
+  try {
+    await backgroundReview;
+    const stored = await readVerifiedLearning();
+    if (epoch !== reviewEpoch) return;
+    verifiedLearning = stored;
+    const rows = allRows().filter(row => row.screen !== 'items' && row.portrait && !row.verified && !appliedRows.has(row));
+    if (!rows.length) return;
+    const snapshot = rows.map(smallReading);
+    const {pending} = await reviewInWorker({
+      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true,
+    });
+    if (epoch !== reviewEpoch) return;
+    let changed = false;
+    for (const [i, row] of rows.entries()) {
+      const previous = snapshot[i], update = pending[i];
+      if (row.screen === 'items' || update.screen === 'items' || previous.screen === 'items' ||
+          row.verified || appliedRows.has(row) || excluded.has(row.key)) continue;
+      if (row.code !== previous.code || (row.candidateIds ?? []).join() !== (previous.candidateIds ?? []).join()) continue;
+      changed ||= row.code !== update.code || (row.candidateIds ?? []).join() !== (update.candidateIds ?? []).join();
+      row.code = update.code;
+      row.candidateIds = update.candidateIds;
+    }
+    if (changed && view === 'review') showReview();
+  } catch {
+    setStatus('reviewStatus', '登録した顔見本で名前を更新できませんでした。', true);
+  } finally {
+    servantRefreshRunning = false;
+    if (servantRefreshPending) void refreshLoadedServantNames();
+  }
+}
 function dirty(clearVerifiedLearning = false) { revision++; result = null; save(clearVerifiedLearning); }
 function showView(target: string) {
   view = views.includes(target) ? target : 'import';
@@ -240,6 +276,7 @@ async function reconsider(c: Capture, screen: Screen) {
   finally {
     intake = false;
     renderCaptures();
+    void refreshLoadedServantNames();
   }
 }
 async function importFiles(files: File[], fromReview: boolean) {
@@ -286,6 +323,7 @@ async function importFiles(files: File[], fromReview: boolean) {
     setStatus(status, [`${added}枚を追加`, duplicates ? `同じ画像${duplicates}枚を除外` : '', unresolved ? `${unresolved}枚はスクショ取込で確認してください` : '', ...messages].filter(Boolean).join('。'), !!messages.length);
     if (view === 'review')
       showReview();
+    void refreshLoadedServantNames();
   }
 }
 function manualRow(c: Capture) {
@@ -529,9 +567,10 @@ function renderReview() {
       value = wrap;
     }
     const cells = Array.isArray(data) ? data.map(levelText) : [];
-    return {uncertain, order: items ? materialRowOrder(row) : 0,
+    const priority = items && !code ? 0 : uncertain ? 1 : 2;
+    return {priority, order: items ? materialRowOrder(row) : 0,
       cells: [identity, ...(items || stats ? [value, ...cells] : []), node('span', status, `flag${uncertain ? ' review' : ''}`)]};
-  }).sort((a, b) => Number(b.uncertain) - Number(a.uncertain) || a.order - b.order).map(row => row.cells);
+  }).sort((a, b) => a.priority - b.priority || a.order - b.order).map(row => row.cells);
   root.replaceChildren(rendered.length ? table(headers, rendered, columns) : node('p', 'この種類の読み取り結果はありません。', 'empty'));
   const custom = plan.individuals.some(s => [...s.normalTargets, ...s.appendTargets].some(v => v !== 10));
   const quick = el<HTMLButtonElement>('quickCalculate');
@@ -982,6 +1021,13 @@ on('deleteSaved', 'click', () => {
   showView('import');
 });
 window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
+if (typeof BroadcastChannel !== 'undefined') {
+  const updates = new BroadcastChannel(verifiedServantUpdates);
+  updates.onmessage = () => {
+    servantRefreshPending = true;
+    void refreshLoadedServantNames();
+  };
+}
 (async () => {
   try {
     const stored = await readWorkflow();

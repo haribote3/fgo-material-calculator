@@ -2,6 +2,8 @@ import { openPlannerDb, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner
 import { alignCards, type AnswerSheet } from './verification-core.js';
 import { learnRow, loadLearning, mergeLearning, parseLearning, type Capture, type Learning } from './workflow-images.js';
 
+export const verifiedServantUpdates = 'fgo-verified-servant-updates';
+
 export function learnVerifiedCapture(capture: Capture, answer: AnswerSheet['images'][number], pack: Learning) {
   if (answer.split !== 'tuning' || answer.sha !== capture.sha || answer.screen !== capture.screen) return 0;
   const rows = capture.rows.flatMap(row => row.bounds ? [{row, bounds: row.bounds}] : []);
@@ -62,5 +64,10 @@ export async function applyVerifiedLearning(additions: Learning) {
     });
   } finally {
     db.close();
+  }
+  if ((additions.servants.length || additions.legacyServants.length) && typeof BroadcastChannel !== 'undefined') {
+    const updates = new BroadcastChannel(verifiedServantUpdates);
+    updates.postMessage(null);
+    updates.close();
   }
 }

@@ -1025,8 +1025,24 @@ try:
         named.fill('137')
         named.press('Tab')
         verification.locator('#auditConfirm').click()
+        # The planner already has a different file with the same card open.
+        isolated=workflow.new_page()
+        isolated.on('pageerror',lambda e:errors.append(str(e)))
+        isolated.goto(origin+'/dist/index.html')
+        expect(isolated.locator('#pick')).to_be_enabled()
+        data=base64.b64decode(ten_grid)
+        metadata=b'test\0different screenshot'
+        block=b'tEXt'+metadata
+        different=data[:-12]+struct.pack('>I',len(metadata))+block+struct.pack('>I',zlib.crc32(block)&0xffffffff)+data[-12:]
+        isolated.locator('#screenshots').set_input_files({
+            'name':'new-screenshot.png','mimeType':'image/png','buffer':different
+        })
+        expect(isolated.locator('#intakeStatus')).to_contain_text('1枚を追加')
+        isolated.locator('#openReview').click()
+        expect(isolated.locator('#reviewTable')).not_to_contain_text('テスト137')
         verification.locator('#auditApplyAnswers').click()
         expect(verification.locator('#auditApplyStatus')).to_contain_text('読み取り用データを登録しました',timeout=15000)
+        expect(isolated.locator('#reviewTable')).to_contain_text('テスト137',timeout=15000)
         verified=verification.evaluate("""async () =>
             (await (await import('./verification-learning.js')).readVerifiedLearning())""")
         training_sha=json.loads(original_truth)['images'][0]['sha']
@@ -1043,22 +1059,55 @@ try:
             (await (await import('./verification-learning.js')).readVerifiedLearning())""")==verified
         assert verification.evaluate("""async () =>
             (await (await import('./workflow-data.js')).readWorkflow()).plan""")==plan_before
-        # A separate page uses the new references for a different file of the same card.
-        isolated=workflow.new_page()
-        isolated.on('pageerror',lambda e:errors.append(str(e)))
-        isolated.goto(origin+'/dist/index.html')
+        # A newly loaded planner also uses the stored references.
+        isolated.locator('a[data-view="import"]').click()
+        isolated.reload()
         expect(isolated.locator('#pick')).to_be_enabled()
-        data=base64.b64decode(ten_grid)
-        metadata=b'test\0different screenshot'
-        block=b'tEXt'+metadata
-        different=data[:-12]+struct.pack('>I',len(metadata))+block+struct.pack('>I',zlib.crc32(block)&0xffffffff)+data[-12:]
         isolated.locator('#screenshots').set_input_files({
             'name':'new-screenshot.png','mimeType':'image/png','buffer':different
         })
         expect(isolated.locator('#intakeStatus')).to_contain_text('1枚を追加')
         isolated.locator('#openReview').click()
         expect(isolated.locator('#reviewTable')).to_contain_text('テスト137',timeout=15000)
-        print('PASS verified answers apply through local browser storage and a separate intake page')
+        print('PASS verified answers update already imported faces across tabs and persist for later imports')
+        mixed_items=isolated.evaluate("""async encoded => {
+            const image = new Image();
+            image.src = 'data:image/png;base64,' + encoded;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = image.width;
+            canvas.height = image.height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(image, 0, 0);
+            ctx.fillStyle = '#435b83';
+            ctx.fillRect(310, 165, 278, 65);
+            ctx.fillStyle = '#cec6a5';
+            ctx.fillRect(746, 115, 278, 50);
+            ctx.fillStyle = '#2fadcf';
+            ctx.fillRect(625, 125, 98, 100);
+            const mixed = canvas.toDataURL().split(',')[1];
+            const bytes = Uint8Array.from(atob(mixed), byte => byte.charCodeAt(0));
+            const file = new File([bytes], 'mixed-items.png');
+            const {imageDigest} = await import('./local-references.js');
+            const {inspectScreenshot, emptyLearning} = await import('./workflow-images.js');
+            const {applyVerifiedLearning} = await import('./verification-learning.js');
+            const sha = await imageDigest(file);
+            const first = (await inspectScreenshot(file, sha, emptyLearning(), 'items')).rows[0];
+            await applyVerifiedLearning({...emptyLearning(), items: [
+                {id:'701', label:'701', variant:first.key, sourceSha256:sha, feature:first.icon}
+            ]});
+            return mixed;
+        }""",widescreen)
+        isolated.locator('#screenshots').set_input_files({
+            'name':'mixed-items.png','mimeType':'image/png','buffer':base64.b64decode(mixed_items)
+        })
+        isolated.locator('#reviewTabs button[data-kind="items"]').click()
+        review_items=isolated.locator('#reviewTable tbody tr')
+        expect(review_items).to_have_count(2)
+        expect(review_items.first.locator('.table-row-button')).to_have_text('素材を選ぶ')
+        expect(review_items.last.locator('.table-row-button')).to_have_text('架空の素材')
+        expect(review_items.last.locator('td').nth(1)).to_have_text('')
+        print('PASS review puts unknown item names ahead of known names with missing quantities')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors

@@ -1,6 +1,12 @@
 import { learnRow, mergeLearning, suggestReading, suggestServantIdentity, type Learning, type Reading } from './workflow-images.js';
 
-export type ReviewWork = { learning: Learning; verified: Learning; edits: Reading[]; pending: Reading[] };
+export type ReviewWork = {
+  learning: Learning;
+  verified: Learning;
+  edits: Reading[];
+  pending: Reading[];
+  servantNamesOnly?: boolean;
+};
 
 export function smallReading(row: Reading): Reading {
   return row.screen === 'items'
@@ -8,13 +14,15 @@ export function smallReading(row: Reading): Reading {
     : { ...row, preview: '', levelPreview: undefined, portraitPreview: undefined };
 }
 
-export function runReviewWork({learning, verified, edits, pending}: ReviewWork) {
+export function runReviewWork({learning, verified, edits, pending, servantNamesOnly}: ReviewWork) {
   for (const edit of edits) learnRow(edit, learning);
   const references = mergeLearning(verified, learning);
   const skillModes = new Set(edits.filter(row => row.screen !== 'items').map(row => row.screen === 'normal' ? 'normal' : 'append'));
   const itemsChanged = edits.some(row => row.screen === 'items');
   for (const row of pending) {
-    if (row.screen === 'items' ? itemsChanged : skillModes.has(row.screen === 'normal' ? 'normal' : 'append')) {
+    if (servantNamesOnly) {
+      suggestServantIdentity(row, references);
+    } else if (row.screen === 'items' ? itemsChanged : skillModes.has(row.screen === 'normal' ? 'normal' : 'append')) {
       const priorCode = row.code;
       suggestReading(row, references);
       row.code ||= priorCode;
