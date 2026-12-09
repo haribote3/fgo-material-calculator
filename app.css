@@ -283,23 +283,27 @@ tbody tr:last-child td {
 .review-identity {
   min-width: 0;
 }
-.skill-thumbnails {
+.reading-thumbnails {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: .25rem .4rem;
   padding: .15rem .25rem;
 }
-.skill-thumbnails img {
+.reading-thumbnails img {
   display: block;
   max-width: 100%;
   object-fit: contain;
   border-radius: 4px;
 }
-.skill-thumbnails .portrait { width: 2.45rem; height: 1.8rem; }
-.skill-thumbnails .levels { width: 5.4rem; height: 1.35rem; object-fit: contain; }
-#editPreview .skill-thumbnails .portrait { width: 7rem; height: 5rem; }
-#editPreview .skill-thumbnails .levels { width: 10rem; height: 2.5rem; }
+.reading-thumbnails .portrait { width: 2.45rem; height: 1.8rem; }
+.reading-thumbnails .levels { width: 5.4rem; height: 1.35rem; }
+.reading-thumbnails .item-icon { width: 2.25rem; height: 2.25rem; }
+.reading-thumbnails .quantity { width: 5.4rem; height: 1.35rem; object-position: right; }
+#editPreview .reading-thumbnails .portrait { width: 7rem; height: 5rem; }
+#editPreview .reading-thumbnails .levels { width: 10rem; height: 2.5rem; }
+#editPreview .reading-thumbnails .item-icon { width: 4rem; height: 4rem; }
+#editPreview .reading-thumbnails .quantity { width: 10rem; height: 2.5rem; }
 .scope-select { min-width: 0; max-width: 100%; }
 .calculation-scope { margin-bottom: .65rem; }
 .flag {

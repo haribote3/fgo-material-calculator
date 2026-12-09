@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeAtlasCatalog,normalizeAtlasServant,validateCatalog,validatePlan,calculate,emptyPlan} from '../dist/material-core.js';
-import {AtlasData,servantLabel} from '../dist/workflow-data.js';
+import {AtlasData,applySkillReadings,servantLabel,workflowPlan} from '../dist/workflow-data.js';
 const mat={id:90001,name:'Synthetic A',type:'skillLvUp',itemSelects:[]},lore={id:90003,name:'Synthetic lore',type:'skillLvUp'},coin={id:90002,name:'Synthetic coin',type:'svtCoin'};
 const step=(qp,items)=>({qp,items});
 const cost=(item,amount)=>({item,amount});
@@ -10,6 +10,12 @@ const catalog=(x=make(),allowed=[90001])=>normalizeAtlasCatalog(x,allowed,'synth
 const person=(overrides={})=>({individualId:'one',collectionNo:'90001',normal:[1,9,10],append:[0,1,9,10,0],normalTargets:[3,10,10],appendTargets:[2,null,10,null,null],...overrides});
 const plan=(people=[person()],stock={90001:5,90002:100,90003:0},qp=5000)=>({schemaVersion:1,individuals:people,stock,qp});
 const resource=(r,i)=>r.resources.find(x=>x.id===String(i));
+test('workflow keeps an observed locked append slot distinct from level one through backup',()=>{
+  const input=emptyPlan();
+  applySkillReadings(input,[{code:'90001',mode:'append',values:[0,1,9,10,0],verified:false}]);
+  assert.deepEqual(input.individuals[0].append,[0,1,9,10,0]);
+  assert.deepEqual(workflowPlan(JSON.parse(JSON.stringify(input))).individuals[0].append,[0,1,9,10,0]);
+});
 test('Atlas adapter maps from level 1..9 and append slot numbers, not array order',()=>{
   const s=normalizeAtlasServant(make());assert.equal(s.collectionNo,'90001');assert.equal(s.normal['9'].items[0].id,'90003');assert.equal(s.appendUnlock['5'][0].amount,120);assert.equal(s.coinId,'90002');
 });

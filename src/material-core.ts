@@ -2,7 +2,15 @@
 // No network, image data, Chaldea data, or default stock assumptions.
 export const MATERIAL_SCHEMA=1;
 type Obj=Record<string,unknown>;
-export type Resource={id:string;name:string;type:string;amount:number};
+const materialTiers = ['bronze', 'silver', 'gold'] as const;
+export type MaterialTier = typeof materialTiers[number];
+export function materialTier(value: unknown): MaterialTier | undefined {
+  return materialTiers.find(tier => tier === value);
+}
+export function materialOrder(value?: MaterialTier) {
+  return value === undefined ? materialTiers.length : materialTiers.indexOf(value);
+}
+export type Resource={id:string;name:string;type:string;amount:number;background?:MaterialTier};
 export type Step={qp:number;items:Resource[]};
 export type Servant={collectionNo:string;atlasId:string;name:string;normal:Record<string,Step>;append:Record<string,Step>;appendUnlock:Record<string,Resource[]>;coinId:string|null};
 export type Catalog={schemaVersion:1;region:'JP';source:'Atlas Academy';dataVersion:string;sourceSha256:string;servants:Servant[];unavailable:{collectionNo:string;reason:string}[]};
@@ -22,7 +30,8 @@ function rawResources(v:unknown,where:string):Resource[]{
     if(item.itemSelects!==undefined&&(!Array.isArray(item.itemSelects)||item.itemSelects.length!==0))throw new Error(where+': alternative item selection unsupported');
     const type=text(item.type,where+'.type',80);
     if(type==='qp')throw new Error(where+': QP inside item list unsupported');
-    return {id:id(item.id,where+'.item.id'),name:text(item.name,where+'.item.name'),type,amount:integer(row.amount,where+'.amount',1)};
+    const background=materialTier(item.background);
+    return {id:id(item.id,where+'.item.id'),name:text(item.name,where+'.item.name'),type,amount:integer(row.amount,where+'.amount',1),...(background?{background}:{})};
   });
 }
 function rawSteps(v:unknown,where:string):Record<string,Step>{
@@ -74,7 +83,7 @@ export function normalizeAtlasCatalog(input:unknown,allowed:unknown[],version:st
   return {schemaVersion:1,region:'JP',source:'Atlas Academy',dataVersion,sourceSha256:sha,servants,unavailable};
 }
 function readResources(v:unknown):Resource[]{
-  return array(v,'resources',100).map(x=>{const r=object(x,'resource'),type=text(r.type,'type',80);if(type==='qp')throw new Error('QP in resource');return {id:id(r.id,'item ID'),name:text(r.name,'item name'),type,amount:integer(r.amount,'amount',1)};});
+  return array(v,'resources',100).map(x=>{const r=object(x,'resource'),type=text(r.type,'type',80),background=materialTier(r.background);if(type==='qp')throw new Error('QP in resource');return {id:id(r.id,'item ID'),name:text(r.name,'item name'),type,amount:integer(r.amount,'amount',1),...(background?{background}:{})};});
 }
 function readSteps(v:unknown):Record<string,Step>{
   const out:Record<string,Step>={};
@@ -161,7 +170,7 @@ export function calculate(inputCatalog:unknown,inputPlan:unknown){
   const coinNames=new Map(catalog.servants.filter(s=>s.coinId!==null).map(s=>[s.coinId as string,s.name]));
   const resources=[...total.items.values()].map(item=>{
     const owned=Object.hasOwn(plan.stock,item.id)?plan.stock[item.id]:null;
-    return {id:item.id,name:item.name,type:item.type,servantName:coinNames.get(item.id)??null,required:item.amount,normalRequired:normalTotal.items.get(item.id)?.amount??0,appendRequired:appendTotal.items.get(item.id)?.amount??0,owned,shortage:owned===null?null:Math.max(0,item.amount-owned)};
+    return {id:item.id,name:item.name,type:item.type,background:item.background,servantName:coinNames.get(item.id)??null,required:item.amount,normalRequired:normalTotal.items.get(item.id)?.amount??0,appendRequired:appendTotal.items.get(item.id)?.amount??0,owned,shortage:owned===null?null:Math.max(0,item.amount-owned)};
   }).sort((a,b)=>Number(a.id)-Number(b.id));
   return {schemaVersion:1,source:'Atlas Academy',dataVersion:catalog.dataVersion,sourceSha256:catalog.sourceSha256,individualCount:plan.individuals.length,requestedSlots,computedSlots,completeForRequestedSlots:issues.length===0,issues,resources,qp:{required:total.qp,normalRequired:normalTotal.qp,appendRequired:appendTotal.qp,owned:plan.qp,shortage:plan.qp===null?null:Math.max(0,total.qp-plan.qp)},allRequiredStockKnown:resources.every(r=>r.owned!==null)&&(total.qp===0||plan.qp!==null),breakdown};
 }

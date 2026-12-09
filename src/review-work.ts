@@ -4,7 +4,7 @@ export type ReviewWork = { learning: Learning; verified: Learning; edits: Readin
 
 export function smallReading(row: Reading): Reading {
   return row.screen === 'items'
-    ? { ...row, preview: '', namePreview: undefined, numberPreview: undefined }
+    ? { ...row, preview: '', namePreview: undefined, numberPreview: undefined, iconPreview: undefined }
     : { ...row, preview: '', levelPreview: undefined, portraitPreview: undefined };
 }
 

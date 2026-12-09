@@ -19,7 +19,7 @@
     </nav>
     <main>
       <section id="import" class="view" aria-labelledby="importTitle">
-        <div class="heading"><div><h1 id="importTitle">スクショ取込</h1><p>FGOのスクショから、育成に必要な素材を計算します。</p></div></div>
+        <div class="heading"><div><h1 id="importTitle">スクショ取込</h1><p>FGOのスクショから、育成に必要な素材を計算します。</p></div><button id="openReview" type="button" disabled>読み取り結果を見る</button></div>
         <div id="drop" class="drop-zone">
           <div><h2>スクショを選ぶ</h2><p>1回に12枚まで選べます。画像はブラウザ内で処理します。</p><p class="desktop-tip">ここにファイルをドロップすることもできます。</p></div>
           <button id="pick" type="button">スクショを選ぶ</button>
@@ -27,7 +27,6 @@
         </div>
         <p id="intakeStatus" class="status" role="status"></p>
         <div id="captures" class="capture-list"></div>
-        <div class="actions"><button id="openReview" type="button" disabled>読み取り結果を見る</button></div>
       </section>
       <section id="review" class="view" aria-labelledby="reviewTitle" hidden>
         <div class="heading"><h1 id="reviewTitle">読み取り結果</h1><button id="moreScreenshots" class="secondary" type="button">＋ スクショを追加</button></div>

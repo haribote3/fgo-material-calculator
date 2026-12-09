@@ -26,6 +26,7 @@ export type Reading = {
   glyphs?: Glyph[];
   numberOptions?: Glyph[][];
   countCandidate?: number;
+  iconPreview?: string;
   numberPreview?: string;
   namePreview?: string;
   materialCandidateIds?: string[];
@@ -415,7 +416,7 @@ export function suggestReading(row: Reading, pack: Learning) {
     row.outlineScreen = preferExchange ? 'exchange' : row.screen;
     row.readLevels = row.values.map((value, i) =>
       row.readLevels?.[i] ?? value ?? (preferExchange ? alternate[i] : primary[i]) ?? null);
-    row.values = row.readLevels.map(candidate => candidate === 0 ? 1 : candidate);
+    row.values = row.readLevels.map(candidate => mode === 'normal' && candidate === 0 ? 1 : candidate);
   }
 }
 
@@ -462,7 +463,9 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
       };
       let reading: Reading;
       if (screen === 'items') {
-        reading = {...entry, screen, values: [], icon: localImageFeature(crop(ctx.canvas, regions.icon))};
+        const icon = crop(ctx.canvas, regions.icon);
+        reading = {...entry, screen, values: [], icon: localImageFeature(icon)};
+        if (showLevelPreview) reading.iconPreview = icon.toDataURL('image/jpeg', .8);
         const name = original({...regions.name, y: regions.name.y + 1, h: regions.name.h - 7});
         reading.namePreview = itemNamePreview(bitmap, name);
         const digits = regions.countDigits;

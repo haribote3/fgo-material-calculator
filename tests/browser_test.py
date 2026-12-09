@@ -581,14 +581,20 @@ try:
         # Public app: local screenshots through review, calculation, and portable storage.
         workflow=b.new_context(accept_downloads=True,viewport={'width':1200,'height':900})
         api='https://api.atlasacademy.io'
-        material={'id':701,'name':'架空の素材','type':'item'}
+        material={'id':701,'name':'架空の素材','type':'skillLvUp','uses':['skill'],'background':'bronze'}
+        silver={'id':7030,'name':'架空の銀素材','type':'skillLvUp','uses':['skill'],'background':'silver'}
+        gold={'id':7020,'name':'架空の金素材','type':'skillLvUp','uses':['skill'],'background':'gold'}
+        piece={'id':7001,'name':'セイバーピース','type':'tdLvUp','uses':['ascension'],'background':'silver'}
+        monument={'id':7101,'name':'セイバーモニュメント','type':'tdLvUp','uses':['ascension'],'background':'gold'}
+        unrelated={'id':7999,'name':'聖杯','type':'tdLvUp','uses':[],'background':'gold'}
         coin={'id':801,'name':'架空のコイン','type':'svtCoin'}
         normal={str(level):{'qp':100,'items':[{'item':material,'amount':1}]} for level in range(1,10)}
+        normal['9']['items'].extend([{'item':gold,'amount':1},{'item':silver,'amount':1}])
         append={str(level):{'qp':200,'items':[]} for level in range(1,10)}
         early_servants=[{'id':i,'collectionNo':i,'name':f'テスト{i}','type':'normal'} for i in range(1,141)]
         routes={
             '/export/JP/basic_servant.json':early_servants+[{'id':100100,'collectionNo':268,'name':'検証サーヴァント','className':'saber','type':'normal'}],
-            '/export/JP/nice_item.json':[material,coin],
+            '/export/JP/nice_item.json':[material,coin,silver,gold,piece,monument,unrelated],
             '/nice/JP/servant/268':{'id':501,'collectionNo':268,'name':'検証サーヴァント',
                                    'skillMaterials':normal,'appendSkillMaterials':append,
                                    'appendPassive':[{'num':slot,'unlockMaterials':[{'item':coin,'amount':120}]} for slot in range(100,105)],
@@ -614,6 +620,7 @@ try:
         app.on('pageerror',lambda e:errors.append(str(e)))
         app.goto(origin+'/dist/index.html')
         expect(app.locator('#pick')).to_be_enabled()
+        assert app.evaluate("Boolean(document.querySelector('#openReview').compareDocumentPosition(document.querySelector('#captures')) & Node.DOCUMENT_POSITION_FOLLOWING)")
         synthetic={'name':'cards.png','mimeType':'image/png','buffer':layout_png(patterned=True)}
         plain={'name':'unknown-layout.png','mimeType':'image/png','buffer':png()}
         app.locator('#screenshots').set_input_files([synthetic,plain])
@@ -646,8 +653,8 @@ try:
         app.locator('#closeSettings').click()
         expect(app.locator('#reviewTable tbody button').first).to_have_text('候補を確認')
         app.locator('#quickCalculate').click()
-        expect(app.locator('#reviewStatus')).to_contain_text('計算するサーヴァントを選んでください')
-        app.locator('#reviewTable tbody button').first.click()
+        expect(app.locator('#rowEditor')).to_be_visible()
+        expect(app.locator('#editStatus')).to_contain_text('確認後に計算が始まります')
         servant=app.get_by_label('サーヴァント',exact=True)
         choices=app.get_by_label('サーヴァントの候補')
         expect(choices.locator('option')).to_have_count(141)
@@ -656,12 +663,16 @@ try:
         servant.fill('２６８')
         expect(choices.locator('option')).to_have_text(['剣 検証サーヴァント'])
         choices.select_option('268')
-        expect(app.get_by_label('通常スキル 3',exact=True).locator('option')).to_have_count(10)
+        expect(app.get_by_label('通常スキル 3',exact=True).locator('option')).to_have_count(11)
         app.get_by_label('通常スキル 1',exact=True).select_option('7')
         app.get_by_label('通常スキル 2',exact=True).select_option('5')
+        app.get_by_label('通常スキル 3',exact=True).select_option('1')
         with app.expect_request(f'{api}/nice/JP/servant/268'):
             app.get_by_role('button',name='この内容で確定').click()
-        expect(app.locator('#reviewTable')).to_contain_text('確認済み')
+        expect(app.locator('#resultData')).to_contain_text('計算対象 通常スキルのみ')
+        expect(app.locator('#resultData .table-panel tbody tr td:first-child')).to_have_text(['架空の素材','架空の銀素材','架空の金素材'])
+        app.locator('a[data-view="review"]').click()
+        expect(app.locator('#reviewTable')).to_contain_text('剣 検証サーヴァント')
         with app.expect_file_chooser() as extra:
             app.locator('#moreScreenshots').click()
         extra.value.set_files([synthetic,{'name':'extra.png','mimeType':'image/png','buffer':png(variant=1)}])
@@ -691,7 +702,7 @@ try:
         app.get_by_role('button',name='画像を見て手入力').click()
         material_search=app.get_by_label('素材',exact=True)
         material_choices=app.get_by_label('素材の候補')
-        expect(material_choices.locator('option')).to_have_text(['架空の素材'])
+        expect(material_choices.locator('option')).to_have_text(['架空の素材','セイバーピース','架空の銀素材','架空の金素材','セイバーモニュメント'])
         material_search.fill('701')
         app.get_by_label('所持数',exact=True).fill('0')
         app.get_by_role('button',name='この内容で確定').click()
@@ -730,11 +741,15 @@ try:
         assert plan_backup['stock']=={'701':0} and len(plan_backup['individuals'])==1
         assert set(plan_backup)=={'schemaVersion','stock','individuals','qp'}
         plan_backup['individuals'][0]['appendTargets'][4]=9
+        plan_backup['individuals'][0]['append'][0]=0
         app.once('dialog',lambda d:d.accept())
         app.locator('#backupIn').set_input_files({'name':'backup.json','mimeType':'application/json','buffer':json.dumps(plan_backup).encode()})
         expect(app.locator('#settingsStatus')).to_have_text('計画を読み込みました。')
         app.locator('#closeSettings').click()
         expect(app.get_by_label('アペンドスキル 5 目標')).to_have_value('9')
+        append_current=app.get_by_label('アペンドスキル 1 現在')
+        expect(append_current).to_have_value('0')
+        expect(append_current.locator('option:checked')).to_have_text('－')
         app.set_viewport_size({'width':375,'height':812})
         for target in ['import','review','goals','results']:
             app.locator(f'a[data-view="{target}"]').click()
@@ -770,9 +785,11 @@ try:
         app.locator('#openReview').click()
         expect(app.locator('#reviewTable')).to_contain_text('98')
         expect(app.locator('#reviewTable')).to_contain_text('56')
+        expect(app.locator('#reviewTable').get_by_alt_text('素材アイコンの切り出し').first).to_be_visible()
+        expect(app.locator('#reviewTable').get_by_alt_text('所持数の切り出し').first).to_be_visible()
         expect(app.locator('#reviewTable .table-row-button').first).to_have_text('架空の素材（候補）',timeout=25000)
         app.locator('#reviewTable tbody button').first.click()
-        expect(app.get_by_alt_text('所持数の切り出し')).to_be_visible()
+        expect(app.locator('#rowEditor').get_by_alt_text('所持数の切り出し')).to_be_visible()
         expect(app.get_by_label('所持数',exact=True)).to_have_value('98')
         app.locator('#rowEditor').get_by_role('button',name='架空の素材',exact=True).click()
         expect(app.get_by_label('素材',exact=True)).to_have_value('架空の素材')

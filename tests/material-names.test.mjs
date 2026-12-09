@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {materialNameCandidates} from '../dist/material-name-ocr.js';
-import {atlasFaceCollectionNo, classifyFaceFilename} from '../dist/workflow-data.js';
+import {atlasFaceCollectionNo, classifyFaceFilename, isSkillMaterial} from '../dist/workflow-data.js';
 
 test('OCR finds material names by normalized text and abstains on weak or ambiguous matches', () => {
   const match = materialNameCandidates([
@@ -18,6 +18,28 @@ test('OCR finds material names by normalized text and abstains on weak or ambigu
   assert.deepEqual(match('聖 晶 石（ 無 償 ）\n', 89), ['5']);
   assert.deepEqual(match('虚影の麈', 60), ['1']);
   assert.deepEqual(match('虚影の麈', 52), []);
+});
+
+test('stone candidates require a recognizable class and agree with the icon color', () => {
+  const match = materialNameCandidates([
+    {id:'6001', name:'剣の輝石'}, {id:'6101', name:'剣の魔石'}, {id:'6201', name:'剣の秘石'},
+  ]);
+  const icon = (r, g, b) => ({hash:'0'.repeat(64), rgb:Array.from({length:64}, () => [r, g, b]).flat()});
+  assert.deepEqual(match('剣 の 交 石', 50, icon(34, 74, 190)), ['6001']);
+  assert.deepEqual(match('剣 の 交 石', 50, icon(190, 22, 43)), ['6101']);
+  assert.deepEqual(match('剣 の 交 石', 50, icon(198, 145, 48)), ['6201']);
+  assert.deepEqual(match('剣 の 輝 石', 90, icon(190, 22, 43)), []);
+  assert.deepEqual(match('格 の 交 石', 95, icon(34, 74, 190)), []);
+});
+
+test('material scope follows Atlas usage and keeps pieces and monuments', () => {
+  const allows = (name, type, uses) => isSkillMaterial({id:'1', name, type, uses});
+  assert.ok(allows('剣の輝石', 'skillLvUp', ['skill']));
+  assert.ok(allows('素材', 'skillLvUp', ['appendSkill']));
+  assert.ok(allows('セイバーピース', 'tdLvUp', ['ascension']));
+  assert.ok(allows('セイバーモニュメント', 'tdLvUp', ['ascension']));
+  assert.equal(allows('新星のトーチ', 'skillLvUp', []), false);
+  assert.equal(allows('聖杯', 'tdLvUp', []), false);
 });
 
 test('Atlas face names resolve an ascension icon to a unique Japanese collection number', () => {

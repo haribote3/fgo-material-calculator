@@ -604,7 +604,7 @@ async function readMaterialNames() {
         const firstVisible = pending.findIndex(row => row.sha === selected.value);
         const [row] = pending.splice(Math.max(0, firstVisible), 1);
         const {data} = await worker.recognize(row.namePreview!);
-        row.materialCandidateIds = matchName(data.text, data.confidence);
+        row.materialCandidateIds = matchName(data.text, data.confidence, row.icon);
         scannedMaterialNames.add(row);
         if (visibleNames.has(row)) {
           visibleNames.get(row)?.();

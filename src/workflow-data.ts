@@ -1,4 +1,4 @@
-import { calculate, emptyPlan, normalizeAtlasServant, validatePlan, type Catalog, type Individual, type Level, type Plan, type Servant } from './material-core.js';
+import { calculate, emptyPlan, materialTier, normalizeAtlasServant, validatePlan, type Catalog, type Individual, type Level, type MaterialTier, type Plan, type Servant } from './material-core.js';
 import { openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
 export const API = 'https://api.atlasacademy.io';
 export const skillModes = ['normal', 'append'] as const;
@@ -10,7 +10,15 @@ export type NamedEntry = {
   name: string;
   classLabel?: string;
   atlasIds?: string[];
+  type?: string;
+  uses?: string[];
+  background?: MaterialTier;
 };
+export function isSkillMaterial(entry: NamedEntry) {
+  if (entry.type === 'tdLvUp' && /(?:ピース|モニュメント)$/.test(entry.name.trim())) return true;
+  if (entry.uses) return entry.uses.includes('skill') || entry.uses.includes('appendSkill');
+  return entry.type === 'skillLvUp';
+}
 const classLabels: Record<string, string> = {
   saber: '剣', archer: '弓', lancer: '槍', rider: '騎', caster: '術', assassin: '殺', berserker: '狂', shielder: '盾',
   ruler: '裁', avenger: '讐', alterego: '分', mooncancer: '月', foreigner: '降', pretender: '詐', beast: '獣',
@@ -47,7 +55,10 @@ export function workflowPlan(input: unknown): Plan {
     const record = current ?? newServant(person.collectionNo);
     for (const mode of skillModes) {
       const targets = mode === 'normal' ? 'normalTargets' : 'appendTargets';
-      record[mode] = person[mode].map((lv, i) => Math.max(lv || 1, current?.[mode][i] || 1));
+      record[mode] = person[mode].map((lv, i) => {
+        const level = mode === 'append' ? lv ?? 1 : lv || 1;
+        return current ? Math.max(level, current[mode][i] ?? 1) : level;
+      });
       record[targets] = person[targets].map((lv, i) => Math.max(lv || 10, current?.[targets][i] || 1));
     }
     servants.set(person.collectionNo, record);
@@ -74,6 +85,11 @@ export function applySkillReadings(plan: Plan, readings: ReadingValues[]) {
     const person = prior ?? newServant(code);
     person[mode] = person[mode].map((level, i) => {
       const verified = batch.filter(row => row.verified && row.values[i] !== null && row.values[i] !== undefined);
+      if (mode === 'append') {
+        const observed = (verified.length ? verified : batch).flatMap(row => row.values[i] ?? []);
+        const previous = !verified.length && (level ?? 1) > 1 ? level ?? 1 : 0;
+        return observed.length ? Math.max(previous, ...observed) : level;
+      }
       return Math.max(verified.length ? 1 : level || 1, ...(verified.length ? verified : batch).map(row => row.values[i] || 1));
     });
     if (!prior)
@@ -118,6 +134,11 @@ export class AtlasData {
         entry.classLabel = classLabel(data.className) ?? previous?.classLabel;
         if (Number.isSafeInteger(data.id) && data.id > 0)
           entry.atlasIds = [...new Set([...(previous?.atlasIds ?? []), String(data.id)])];
+      } else {
+        if (typeof data.type === 'string') entry.type = data.type;
+        if (Array.isArray(data.uses)) entry.uses = data.uses.filter((use: unknown): use is string => typeof use === 'string');
+        const background = materialTier(data.background);
+        if (background) entry.background = background;
       }
       entries.set(id, entry);
     }
