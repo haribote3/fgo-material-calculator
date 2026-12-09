@@ -893,7 +893,8 @@ try:
         expect(verification.locator('#auditZoom')).not_to_be_visible()
 
         # A correct zero balance is distinct from an empty quantity, and material OCR stays local.
-        verification.locator('#auditScreenshots').set_input_files({'name':'verification-items.png','mimeType':'image/png','buffer':base64.b64decode(widescreen)})
+        verification_items={'name':'verification-items.png','mimeType':'image/png','buffer':base64.b64decode(widescreen)}
+        verification.locator('#auditScreenshots').set_input_files(verification_items)
         expect(verification.locator('#auditDetection')).to_contain_text('素材所持数でカード')
         expect(verification.locator('#auditScreen')).to_have_value('items')
         expect(verification.locator('#auditMaterials option',has_text='架空の素材')).to_have_count(1)
@@ -902,6 +903,13 @@ try:
         expect(item_card.get_by_label('画像に写っている所持数')).to_have_value('98')
         expect(verification.locator('#auditCandidateStatus')).to_contain_text('名前 2/2件',timeout=25000)
         item_card.get_by_label('画像に写っている所持数').fill('0')
+        resumed_verification=workflow.new_page()
+        resumed_verification.goto(origin+'/dist/verification.html')
+        resumed_verification.locator('#auditScreenshots').set_input_files(verification_items)
+        expect(resumed_verification.locator('#auditStatus')).to_contain_text('1枚の入力を復元しました')
+        expect(resumed_verification.locator('.audit-card').first.get_by_label('画像に写っている所持数')).to_have_value('0')
+        expect(resumed_verification.locator('#auditTruthOut')).to_be_disabled()
+        resumed_verification.close()
         verification.get_by_text('この画像の検証設定',exact=True).click()
         verification.locator('#auditShowRead').check()
         expect(verification.locator('.audit-readout').first).to_contain_text('素材名：架空の素材',timeout=25000)
@@ -916,6 +924,9 @@ try:
         chosen_field.fill(selected_material.get_attribute('value'))
         chosen_field.press('Tab')
         assert chosen_field.evaluate('input => input.validity.valid')
+        item_card.locator('.audit-confirm-card').click()
+        expect(item_card.locator('.audit-confirm-card')).to_have_count(0)
+        expect(chosen_field).to_have_value(selected_material.get_attribute('value'))
         verification.locator('#auditConfirm').click()
         with verification.expect_download() as item_truth:
             verification.locator('#auditTruthOut').click()
@@ -1132,6 +1143,11 @@ try:
         expect(review_items.last.locator('td').nth(1)).to_have_text('')
         expect(review_items.locator('.table-row-button')).to_have_text(
             ['素材を選ぶ','架空の素材（候補）','架空の素材'],timeout=25000)
+        expect(review_items.nth(1).locator('.flag.review')).to_have_css('background-color','rgb(166, 33, 37)')
+        expect(review_items.last.locator('.review-missing')).to_have_text('所持数')
+        review_items.nth(1).get_by_role('button',name='「架空の素材」で名前を確定').click()
+        expect(isolated.locator('#rowEditor')).to_be_hidden()
+        expect(review_items.locator('.table-row-button')).to_have_text(['素材を選ぶ','架空の素材'])
         print('PASS review puts items without a name candidate before candidate-only and missing-quantity rows')
         face_root=asset_host+'/JP/Faces/'
         atlas_catalog={'schemaVersion':1,'servants':{
@@ -1154,17 +1170,17 @@ try:
             expect(isolated.locator('#openReview')).to_be_enabled()
             isolated.locator('#openReview').click()
         import_for_atlas()
-        expect(isolated.locator('#atlasFaceStatus')).to_have_text('顔見本1枚を取得できませんでした。')
+        expect(isolated.locator('#atlasFaceStatus')).to_contain_text('顔見本1枚を取得できませんでした。')
         images=[url for _,url,_ in api_calls[start:] if url.startswith(face_root)]
         assert sorted(images)==sorted(atlas_faces),images
         atlas_faces[face_root+'f_2001001.png']=png(variant=1,size=128)
         start=len(api_calls)
         isolated.locator('#atlasFaceRetry').click()
-        expect(isolated.locator('#atlasFaceStatus')).to_have_text('Atlas Academyの顔見本を読み込みました。')
+        expect(isolated.locator('#atlasFaceStatus')).to_contain_text('Atlas Academyの顔見本を読み込みました。')
         assert [url for _,url,_ in api_calls[start:] if url.startswith(face_root)]==[face_root+'f_2001001.png']
         start=len(api_calls)
         import_for_atlas()
-        expect(isolated.locator('#atlasFaceStatus')).to_have_text('Atlas Academyの顔見本を読み込みました。')
+        expect(isolated.locator('#atlasFaceStatus')).to_contain_text('Atlas Academyの顔見本を読み込みました。')
         assert not [url for _,url,_ in api_calls[start:] if url.startswith(face_root)]
         assert isolated.evaluate("""async () => {
             const {readWorkflow}=await import('./workflow-data.js');
@@ -1206,22 +1222,34 @@ try:
         material['icon']=asset_host+'/JP/Items/701.png'
         atlas_faces[material['icon']]=base64.b64decode(sample_inventory[1])
         atlas_directory_blocked=True
-        atlas_catalog={'schemaVersion':1,'servants':{'137':['f_2001003.png']},
+        variants=[f'f_{number}.png' for number in range(2002000,2002050)]
+        atlas_catalog={'schemaVersion':1,'servants':{'137':variants},
                        'names':{'137':{'name':'カタログの名前','className':'archer'}}}
-        atlas_faces[face_root+'f_2001003.png']=base64.b64decode(matching_atlas_face)
+        atlas_faces.update({face_root+filename:base64.b64decode(matching_atlas_face) for filename in variants[:-1]})
+        atlas_faces[face_root+variants[-1]]=None
+        sparse_items=[{**material,'id':8100+i,'icon':f'{asset_host}/JP/Items/{8100+i}.png'} for i in range(19)]
+        for entry in sparse_items:
+            atlas_faces[entry['icon']]=png(size=64) if entry['id'] in {8105,8113} else None
+        routes['/export/JP/nice_item.json']=[*sparse_items,*routes['/export/JP/nice_item.json']]
         fallback_workflow=b.new_context(viewport={'width':1200,'height':900})
         fallback_workflow.route('**/*',app_route)
         fallback_workflow.add_init_script('AbortSignal.any = undefined; AbortSignal.timeout = undefined; Worker = undefined;')
         fallback_app=fallback_workflow.new_page()
         fallback_app.on('pageerror',lambda e:errors.append(str(e)))
         fallback_app.goto(origin+'/dist/index.html')
-        expect(fallback_app.locator('#pick')).to_be_enabled()
+        fallback_app.locator('#prepareAtlasFaces').click()
+        expect(fallback_app.locator('#importAtlasFaceStatus')).to_contain_text('顔見本1枚を取得できませんでした。')
+        expect(fallback_app.locator('#captures article')).to_have_count(0)
+        start=len(api_calls)
+        fallback_app.reload()
+        expect(fallback_app.locator('#importAtlasFaceStatus')).to_contain_text('顔見本1枚を取得できませんでした。')
+        assert [url for _,url,_ in api_calls[start:] if url.startswith(face_root)]==[face_root+variants[-1]]
         fallback_app.locator('#screenshots').set_input_files([synthetic, {
             'name':'inventory.png','mimeType':'image/png','buffer':base64.b64decode(sample_inventory[0])
         }])
         expect(fallback_app.locator('#openReview')).to_be_enabled()
         fallback_app.locator('#openReview').click()
-        expect(fallback_app.locator('#atlasFaceStatus')).to_have_text('Atlas Academyの顔見本を読み込みました。')
+        expect(fallback_app.locator('#atlasFaceStatus')).to_contain_text('顔見本1枚を取得できませんでした。')
         expect(fallback_app.locator('#reviewTable .table-row-button').filter(has_text='弓 カタログの名前').first).to_have_text('弓 カタログの名前')
         fallback_app.locator('#reviewTabs button[data-kind="items"]').click()
         item_rows=fallback_app.locator('#reviewTable tbody tr')

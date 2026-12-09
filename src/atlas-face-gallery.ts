@@ -56,7 +56,7 @@ async function atlasFaceFiles(signal: AbortSignal) {
     }
   }
   if (!files.size) throw new Error('顔見本の一覧が空です。');
-  return {files, people};
+  return {files, people, servantCount: entries.size};
 }
 
 function readFaceCache(db: IDBDatabase): Promise<CachedFace[]> {
@@ -102,7 +102,7 @@ function galleryReferences(portraits: Map<string, CachedFace>, files: Map<string
 }
 
 export async function loadAtlasFaceGallery(progress: (value: FaceProgress) => void, signal: AbortSignal) {
-  const {files,people} = await atlasFaceFiles(signal);
+  const {files,people,servantCount} = await atlasFaceFiles(signal);
   const db = await openPlannerDb().catch(() => undefined);
   try {
     const cached = db ? await readFaceCache(db).catch(() => []) : [];
@@ -145,7 +145,10 @@ export async function loadAtlasFaceGallery(progress: (value: FaceProgress) => vo
     }
     if (!portraits.size) throw new Error('Atlas Academyの顔見本を取得できませんでした。');
 
-    return {references:galleryReferences(portraits,files), missing:status.missing};
+    const references = galleryReferences(portraits, files);
+    // A few missing variants need not disable normal matching when every servant is represented.
+    const partial = portraits.size / files.size < .98 || new Set(references.map(ref => ref.id)).size < servantCount;
+    return {references, missing:status.missing, partial};
   } finally {
     db?.close();
   }

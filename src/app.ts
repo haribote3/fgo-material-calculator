@@ -73,6 +73,8 @@ let servantRefreshPending = false, servantRefreshRunning = false;
 let atlasFaces: Reference[] = [], atlasPeople: NamedEntry[] = [];
 let atlasClasses: Record<string, string> = {};
 let atlasFaceRequest: AbortController | undefined, atlasFacesStarted = false, atlasFacesPartial = false;
+let atlasFaceMessage = '', atlasFaceRetryNeeded = false;
+const atlasFacePreference = 'fgo-preload-atlas-faces';
 const pendingEdits = new Map<string, Reading>();
 let learning = emptyLearning(), plan: Plan = emptyPlan(), result: Result | null = null;
 let verifiedLearning = emptyLearning();
@@ -178,13 +180,14 @@ async function refreshLoadedServantNames() {
   if (!servantRefreshPending || servantRefreshRunning || intake) return;
   servantRefreshPending = false;
   servantRefreshRunning = true;
+  renderFaceStatus();
   const epoch = reviewEpoch;
   try {
     await backgroundReview;
     const stored = await readVerifiedLearning().catch(() => verifiedLearning);
     if (epoch !== reviewEpoch) return;
     verifiedLearning = stored;
-    const rows = allRows().filter(row => row.screen !== 'items' && row.portrait && !row.verified && !appliedRows.has(row));
+    const rows = allRows().filter(row => row.screen !== 'items' && row.portrait && !row.verified && !row.nameVerified && !appliedRows.has(row));
     if (!rows.length) return;
     const snapshot = rows.map(smallReading);
     const {pending} = await reviewInWorker({
@@ -212,15 +215,27 @@ async function refreshLoadedServantNames() {
     setStatus('reviewStatus', '登録した顔見本で名前を更新できませんでした。', true);
   } finally {
     servantRefreshRunning = false;
+    renderFaceStatus();
     if (servantRefreshPending) void refreshLoadedServantNames();
   }
 }
+function renderFaceStatus() {
+  const checking = !atlasFaceRequest && servantRefreshRunning && atlasFaces.length;
+  const message = [atlasFaceMessage, checking ? 'スクショのサーヴァント名を照合中…' : ''].filter(Boolean).join(' ');
+  for (const id of ['atlasFaceStatus', 'importAtlasFaceStatus']) {
+    setStatus(id, message, atlasFaceRetryNeeded);
+    el(id).hidden = !message || id === 'atlasFaceStatus' && reviewKind === 'items';
+  }
+  el('atlasFaceRetry').hidden = reviewKind === 'items' || !atlasFaceRetryNeeded;
+  const prepare = el<HTMLButtonElement>('prepareAtlasFaces');
+  prepare.disabled = !!atlasFaceRequest || !!atlasFaces.length && !atlasFaceRetryNeeded;
+  prepare.textContent = atlasFaceRequest ? '顔見本を準備中' : atlasFaceRetryNeeded ? '顔見本を再取得' :
+    atlasFaces.length ? '顔見本を準備済み' : '顔見本を先に準備';
+}
 function atlasFaceStatus(message: string, retry = false) {
-  setStatus('atlasFaceStatus', message, retry);
-  el('atlasFaceStatus').hidden = reviewKind === 'items' || !message;
-  const button = el<HTMLButtonElement>('atlasFaceRetry');
-  button.disabled = !retry;
-  button.hidden = reviewKind === 'items' || !retry;
+  atlasFaceMessage = message;
+  atlasFaceRetryNeeded = retry;
+  renderFaceStatus();
 }
 function applyAtlasFaces(references: Reference[], partial: boolean) {
   atlasFaces = references;
@@ -230,6 +245,7 @@ function applyAtlasFaces(references: Reference[], partial: boolean) {
 }
 async function loadAtlasFaces() {
   if (atlasFaceRequest) return;
+  try { localStorage.setItem(atlasFacePreference, 'true'); } catch { /* Browsers may block storage. */ }
   atlasFacesStarted = true;
   const request = new AbortController();
   atlasFaceRequest = request;
@@ -253,11 +269,12 @@ async function loadAtlasFaces() {
     if (request.signal.aborted) return;
     atlasFaceStatus(result.missing ? `顔見本${fmt(result.missing)}枚を取得できませんでした。` :
       'Atlas Academyの顔見本を読み込みました。', !!result.missing);
-    applyAtlasFaces(result.references, !!result.missing);
+    applyAtlasFaces(result.references, result.partial);
   } catch (error) {
     if (!request.signal.aborted) atlasFaceStatus(errorText(error), true);
   } finally {
     if (atlasFaceRequest === request) atlasFaceRequest = undefined;
+    renderFaceStatus();
   }
 }
 function matchAtlasFaces() {
@@ -380,6 +397,7 @@ async function importFiles(files: File[], fromReview: boolean) {
         }
         const capture = await inspectScreenshot(file, sha, pack, undefined, true);
         captures.set(sha, capture);
+        matchAtlasFaces();
         added++;
       }
       catch (error) {
@@ -648,8 +666,7 @@ function renderReview() {
   const items = reviewKind === 'items', stats = reviewKind === 'normal' || reviewKind === 'append';
   const names = items ? materials : peopleLabels;
   el('itemNameStatus').hidden = !items || !el('itemNameStatus').textContent;
-  el('atlasFaceStatus').hidden = items || !el('atlasFaceStatus').textContent;
-  el('atlasFaceRetry').hidden = items || el<HTMLButtonElement>('atlasFaceRetry').disabled;
+  renderFaceStatus();
   const count = stats ? slotCount[reviewKind as SkillMode] : 0;
   const headers = [items ? '素材' : 'サーヴァント'];
   if (stats || items) headers.push(stats ? 'レベル' : '所持数');
@@ -672,7 +689,7 @@ function renderReview() {
       });
     const uncertain = missingName || missingValue;
     const status = uncertain ? '要確認' : batch.some(row => row.verified) ? '確認済み' :
-      batch.some(row => row.code) ? '読み取り済み' : '自動照合';
+      batch.some(row => row.nameVerified) ? '名前確認済み' : batch.some(row => row.code) ? '読み取り済み' : '自動照合';
     const row = batch.find(entry => entry.verified) ?? batch[0];
     const candidate = row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0];
     const candidateName = !code && candidate ? names.get(candidate) : undefined;
@@ -680,7 +697,25 @@ function renderReview() {
     const name = button(label, () => showEditor(batch, undefined, row), 'table-row-button');
     name.setAttribute('aria-label', `${label} ${row.source} ${row.row + 1}行 ${row.column + 1}列`);
     const identity = node('div', '', 'review-identity');
-    identity.append(name);
+    const nameActions = node('div', '', 'review-name-actions');
+    nameActions.append(name);
+    if (candidate && candidateName) {
+      const confirmName = button('名前を確定', () => {
+        if (recognizedCode(row) || excluded.has(row.key)) return;
+        row.code = candidate;
+        row.nameVerified = true;
+        if (row.screen !== 'items') {
+          removedServants.delete(candidate);
+          prefetch([candidate]);
+        }
+        queueReviewEdit({...row, count:null, values:row.values.map(() => null)});
+        renderReview();
+        root.querySelector<HTMLButtonElement>('.review-confirm')?.focus();
+      }, 'secondary review-confirm');
+      confirmName.setAttribute('aria-label', `「${candidateName}」で名前を確定`);
+      nameActions.append(confirmName);
+    }
+    identity.append(nameActions);
     const thumbs = readingThumbnails(row);
     if (thumbs.childElementCount) identity.append(thumbs);
     let value: string | HTMLElement = data === null ? '' : items ? fmt(data as number) : '';
@@ -697,8 +732,12 @@ function renderReview() {
     }
     const cells = Array.isArray(data) ? data.map(levelText) : [];
     const priority = missingName ? Number(!!candidateName) : missingValue ? 2 : 3;
+    const state = node('div');
+    state.append(node('span', status, `flag${uncertain ? ' review' : ''}`));
+    if (items && uncertain) state.append(node('small', [missingName ? '名前' : '', missingValue ? '所持数' : '']
+      .filter(Boolean).join('・'), 'review-missing'));
     return {priority, order: items && (!missingName || candidateName) ? materialRowOrder(row) : 0,
-      cells: [identity, ...(items || stats ? [value, ...cells] : []), node('span', status, `flag${uncertain ? ' review' : ''}`)]};
+      cells: [identity, ...(items || stats ? [value, ...cells] : []), state]};
   }).sort((a, b) => a.priority - b.priority || a.order - b.order).map(row => row.cells);
   root.replaceChildren(rendered.length ? table(headers, rendered, columns) : node('p', 'この種類の読み取り結果はありません。', 'empty'));
   const custom = plan.individuals.some(s => [...s.normalTargets, ...s.appendTargets].some(v => v !== 10));
@@ -1125,6 +1164,7 @@ async function addServantReferences(incoming: ServantReferences, epoch = reviewE
   return added;
 }
 on('atlasFaceRetry', 'click', () => void loadAtlasFaces());
+on('prepareAtlasFaces', 'click', () => void loadAtlasFaces());
 on('servantFacesPick', 'click', () => el('servantFacesIn').click());
 on('servantFacesIn', 'change', async () => {
   const input = el<HTMLInputElement>('servantFacesIn');
@@ -1210,6 +1250,7 @@ on('deleteSaved', 'click', () => {
   atlasFaces = [];
   atlasFacesPartial = false;
   atlasFacesStarted = false;
+  try { localStorage.removeItem(atlasFacePreference); } catch { /* Browsers may block storage. */ }
   atlasFaceStatus('');
   reviewEpoch++;
   pendingEdits.clear();
@@ -1246,4 +1287,5 @@ if (typeof BroadcastChannel !== 'undefined') {
   ready = true;
   renderCaptures();
   showView(location.hash.slice(1));
+  try { if (localStorage.getItem(atlasFacePreference) === 'true') void loadAtlasFaces(); } catch { /* Browsers may block storage. */ }
 })();

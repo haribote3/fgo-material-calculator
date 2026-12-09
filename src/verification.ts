@@ -20,7 +20,7 @@ type CardDraft = {
   bounds: CardAnswer['bounds'];
   id?: string | null;
   count?: number | null;
-  levels?: (SkillLevel | null | undefined)[];
+  levels?: Record<number, SkillLevel | null>;
   falseDetection?: boolean;
 };
 
@@ -58,6 +58,34 @@ const materialChoiceLabels = new Map<string, string>();
 const visibleNames = new Map<Capture['rows'][number], () => void>();
 let references = emptyServantReferences();
 let busy = false;
+const draftKey = (sha: string) => `fgo-reading-draft-v1/${sha}`;
+
+function saveDraft(answer: Answer) {
+  try {
+    localStorage.setItem(draftKey(answer.sha), JSON.stringify({answer, pending:pendingScreens.has(answer.sha),
+      cards:[...(drafts.get(answer)?.values() ?? [])]}));
+  } catch {
+    status('ブラウザに自動保存できませんでした。確定分は「入力した正解を保存」で書き出せます。');
+  }
+}
+
+function restoreDraft(sha: string) {
+  if (answers.has(sha) || answers.size >= 100) return false;
+  try {
+    const entry = localStorage.getItem(draftKey(sha));
+    if (!entry) return false;
+    const saved = JSON.parse(entry) as {answer:Answer; pending:boolean; cards:CardDraft[]};
+    const [answer] = parseAnswerSheet({kind:'fgo-skill-truth', schemaVersion:1, images:[saved.answer]}).images;
+    if (answer.sha !== sha || !Array.isArray(saved.cards)) return false;
+    const imageDrafts = new Map(saved.cards.map(card => [regionKey(card.bounds), card]));
+    answers.set(sha, answer);
+    drafts.set(answer, imageDrafts);
+    if (saved.pending) pendingScreens.add(sha);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function setBusy(running: boolean) {
   busy = running;
@@ -317,10 +345,12 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
       let imageDrafts = drafts.get(answer);
       if (!imageDrafts) drafts.set(answer, imageDrafts = new Map());
       imageDrafts.set(regionKey(bounds), draft);
+      saveDraft(answer);
     } else {
       const value = readValues();
       if (value) {
         cardLabel(answer, value);
+        saveDraft(answer);
         updateSummary();
       }
     }
@@ -353,13 +383,20 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   name.oninput = () => {
     nameEdited = true;
     name.setCustomValidity('');
+    if (prefill) {
+      const id = readName();
+      if (name.validity.valid) save({id});
+      else name.setCustomValidity('');
+    }
   };
   rejected.onchange = () => {
     update();
     save({falseDetection: rejected.checked});
   };
   quantity.oninput = () => {
-    quantity.setCustomValidity(quantityInputValue(quantity.value) === undefined ? '所持数は0以上の整数で入力してください。' : '');
+    const count = quantityInputValue(quantity.value);
+    quantity.setCustomValidity(count === undefined ? '所持数は0以上の整数で入力してください。' : '');
+    if (prefill && count !== undefined) save({count});
   };
   quantity.onchange = () => {
     const count = quantityInputValue(quantity.value);
@@ -370,16 +407,16 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   };
   for (const [i, slot] of slots.entries()) {
     slot.oninput = () => {
-      slot.setCustomValidity(skillInputValue(slot.value) === undefined ? '1〜10を入力してください。未開放は0、読めない場合は空欄にします。' : '');
+      const level = skillInputValue(slot.value);
+      slot.setCustomValidity(level === undefined ? '1〜10を入力してください。未開放は0、読めない場合は空欄にします。' : '');
+      if (prefill && level !== undefined) save({levels:{...draft.levels, [i]:level}});
     };
     slot.onchange = () => {
       const level = skillInputValue(slot.value);
       if (level === undefined || !slot.reportValidity()) return;
       slot.value = levelText(level);
       delete slot.dataset.suggested;
-      const edits = draft.levels?.slice() ?? [];
-      edits[i] = level;
-      save({levels: edits});
+      save({levels:{...draft.levels, [i]:level}});
     };
     slot.onpaste = event => {
       const tokens = event.clipboardData?.getData('text').normalize('NFKC').trim().split(/[\s/,、]+/) ?? [];
@@ -393,7 +430,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
         field.setCustomValidity('');
         delete field.dataset.suggested;
       }
-      save({levels});
+      save({levels:Object.fromEntries(levels.map((level, index) => [index, level ?? null]))});
     };
   }
 
@@ -428,6 +465,22 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     editor.append(source);
   }
   editor.append(values, rejectLabel);
+  if (answer && prefill) {
+    const confirm = node('button', 'このカードを確定', 'secondary audit-confirm-card');
+    confirm.type = 'button';
+    confirm.setAttribute('aria-label', `${preview.alt}を確定`);
+    confirm.onclick = () => {
+      if (busy) return;
+      const value = readValues();
+      if (!value) return;
+      cardLabel(answer, value);
+      drafts.get(answer)?.delete(regionKey(bounds));
+      saveDraft(answer);
+      render();
+      cardsHost.querySelector<HTMLButtonElement>('.audit-confirm-card')?.focus();
+    };
+    editor.append(confirm);
+  }
   card.append(node('p', `${row.row + 1}行 ${row.column + 1}列`, 'audit-card-position'), crop, editor);
   if (toggleRead.checked) card.append(readout);
   visibleNames.set(row, refreshName);
@@ -484,7 +537,7 @@ function render() {
       for (const item of rows) {
         const key = regionKey(item.bounds);
         const recorded = pairs.get(item);
-        const draft = imageDrafts?.get(key) ?? draftPairs.get(item);
+        const draft = recorded ? undefined : imageDrafts?.get(key) ?? draftPairs.get(item);
         const available = !recorded && !existingBounds.has(key) && remaining > 0;
         const allowed = recorded || available ? answer : undefined;
         const editor = pictureCard(item.row, recorded?.bounds ?? item.bounds, allowed, recorded, draft && {
@@ -515,6 +568,7 @@ function render() {
           }
           for (const value of verified) cardLabel(answer, value);
           drafts.delete(answer);
+          saveDraft(answer);
           render();
           status('この画像の入力を確定しました。');
         };
@@ -677,6 +731,7 @@ async function importScreens(files: File[]) {
   setBusy(true);
   const messages: string[] = [];
   let added = 0;
+  let restored = 0;
   try {
     const local = await readBrowserLearning();
     for (const [i, file] of files.entries()) {
@@ -686,9 +741,14 @@ async function importScreens(files: File[]) {
         if (file.size > 40 * 1024 * 1024) throw new Error('40 MiBを超えています。');
         const sha = await imageDigest(file);
         if (trials.has(sha)) continue;
-        const mode = answers.get(sha)?.split ?? (blank ? 'holdout' : 'tuning');
-        const trial = await inspect(file, sha, null, mode === 'tuning' ? local : emptyLearning());
+        const resumed = restoreDraft(sha);
+        const saved = answers.get(sha);
+        const mode = saved?.split ?? (blank ? 'holdout' : 'tuning');
+        const pack = mode === 'tuning' ? local : emptyLearning();
+        let trial = await inspect(file, sha, null, pack);
+        if (saved && saved.screen !== trial.capture.screen) trial = await inspect(file, sha, saved.screen, pack);
         trials.set(sha, trial);
+        if (resumed) restored++;
         if (blank) blankStarts.add(sha);
         if (!blank && !answers.has(sha) && answers.size < 100 && isVerificationScreen(trial.capture.screen)) {
           answers.set(sha, {sha, screen: trial.capture.screen, split: 'tuning', missed: 0, cards: []});
@@ -702,7 +762,7 @@ async function importScreens(files: File[]) {
     }
   } finally {
     setBusy(false);
-    status([`${added}枚を追加しました。`, ...messages].join(' '));
+    status([`${added}枚を追加しました。`, restored ? `${restored}枚の入力を復元しました。` : '', ...messages].filter(Boolean).join(' '));
     render();
     if (added) {
       if ([...trials.values()].some(trial => isVerificationScreen(trial.capture.screen) && trial.capture.screen !== 'items'))
@@ -762,6 +822,7 @@ jsonInput('auditTruthIn', async value => {
   for (const image of additions) {
     answers.set(image.sha, image);
     pendingScreens.delete(image.sha);
+    saveDraft(image);
   }
   for (const [sha, trial] of updated) trials.set(sha, trial);
   status(`正解データを${additions.length}枚分読み込みました。${sheet.images.length > additions.length ? ' 入力済みのスクショの正解は保持しました。' : ''}`);
@@ -820,9 +881,10 @@ actual.onchange = () => {
   if (!previous || previous.screen !== screen)
     answers.set(selected.value, {sha: selected.value, screen, split: previous?.split ?? (blankStarts.has(selected.value) ? 'holdout' : 'tuning'), missed: 0, cards: []});
   pendingScreens.delete(selected.value);
+  const answer = answers.get(selected.value);
+  if (answer) saveDraft(answer);
   render();
   const trial = trials.get(selected.value);
-  const answer = answers.get(selected.value);
   if (trial && answer && screen !== trial.capture.screen) void reread(trial, answer, screen);
 };
 split.onchange = async () => {
@@ -846,6 +908,7 @@ missed.onchange = () => {
     else {
       answer.missed = Number(missed.value);
       pendingScreens.delete(answer.sha);
+      saveDraft(answer);
     }
   }
   updateSummary();
@@ -863,6 +926,7 @@ async function reread(trial: Trial, answer: Answer, forced: VerificationScreen |
       drafts.delete(answer);
     }
     answer.split = mode;
+    saveDraft(answer);
     status('画像を読み直しました。');
     if (answer.screen === 'items') void readMaterialNames();
     else void suggestNames();

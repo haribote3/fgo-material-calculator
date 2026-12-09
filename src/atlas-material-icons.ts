@@ -52,17 +52,18 @@ export async function loadMaterialIcons(entries: NamedEntry[]) {
   // Other commonly visible inventory items help reject false matches to skill materials.
   const icons = entries.filter(entry => entry.icon && (isSkillMaterial(entry) || inventoryTypes.has(entry.type ?? '')));
   const references: MaterialIcon[] = [];
-  let cursor = 0;
-  let failed = 0;
-  const loadNext = async () => {
-    while (cursor < icons.length && failed < 12) {
-      const entry = icons[cursor++];
+  let unavailableBatches = 0;
+  for (let offset = 0; offset < icons.length; offset += 8) {
+    const batch = icons.slice(offset, offset + 8);
+    const results = await Promise.all(batch.map(async entry => {
       const features = await fetchIcon(entry.icon!);
-      if (features) references.push({id: entry.id, ...features});
-      else failed++;
-    }
-  };
-  await Promise.all(Array.from({length: Math.min(8, icons.length)}, loadNext));
+      return features ? {id: entry.id, ...features} : undefined;
+    }));
+    const loaded = results.filter(result => result !== undefined);
+    references.push(...loaded);
+    unavailableBatches = loaded.length ? 0 : unavailableBatches + 1;
+    if (unavailableBatches === 3) break;
+  }
   return references;
 }
 

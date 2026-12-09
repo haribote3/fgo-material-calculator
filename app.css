@@ -283,6 +283,16 @@ tbody tr:last-child td {
 .review-identity {
   min-width: 0;
 }
+.review-name-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+.review-confirm {
+  padding: .2rem .55rem;
+  font-size: .8rem;
+}
 .reading-thumbnails {
   display: flex;
   align-items: center;
@@ -315,7 +325,18 @@ tbody tr:last-child td {
   color: #284473;
   white-space: nowrap;
 }
-.flag.review,.shortage {
+.flag.review {
+  background: #a62125;
+  color: white;
+  font-weight: 750;
+}
+.review-missing {
+  display: block;
+  margin-top: .18rem;
+  color: #782526;
+  white-space: nowrap;
+}
+.shortage {
   background: var(--warn-bg);
   color: var(--warn);
   font-weight: 700;

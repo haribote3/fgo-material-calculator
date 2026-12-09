@@ -22,9 +22,13 @@
         <div class="heading"><div><h1 id="importTitle">スクショ取込</h1><p>FGOのスクショから、育成に必要な素材を計算します。</p></div><button id="openReview" type="button" disabled hidden>読み取り結果を見る</button></div>
         <div id="drop" class="drop-zone">
           <div><h2>スクショを選ぶ</h2><p>1回に12枚まで選べます。画像はブラウザ内で処理します。</p><p class="desktop-tip">ここにファイルをドロップすることもできます。</p></div>
-          <button id="pick" type="button">スクショを選ぶ</button>
+          <div class="row-actions">
+            <button id="pick" type="button">スクショを選ぶ</button>
+            <button id="prepareAtlasFaces" class="secondary" type="button">顔見本を先に準備</button>
+          </div>
           <input id="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         </div>
+        <p id="importAtlasFaceStatus" class="status" role="status" hidden></p>
         <p id="intakeStatus" class="status" role="status"></p>
         <div id="captures" class="capture-list"></div>
       </section>
@@ -39,7 +43,7 @@
         </div>
         <p id="itemNameStatus" class="status" role="status" hidden></p>
         <p id="atlasFaceStatus" class="status" role="status" hidden></p>
-        <button id="atlasFaceRetry" class="secondary" type="button" hidden disabled>顔見本の取得を再試行</button>
+        <button id="atlasFaceRetry" class="secondary" type="button" hidden>顔見本の取得を再試行</button>
         <div id="reviewTable" class="table-panel"></div>
         <div class="actions"><p>未開放のスキルはLv.1として計算します。</p><label class="label-wrap scope-select"><span>計算対象</span><select id="reviewScope"><option value="auto">自動</option><option value="normal">通常スキルのみ</option><option value="append">アペンドスキルのみ</option><option value="both">通常スキルとアペンドスキル</option></select></label><button id="quickCalculate" type="button" disabled>Lv.10で計算</button></div>
       </section>

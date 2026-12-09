@@ -63,6 +63,7 @@
 .audit-levels[data-slots] .label-wrap > span { font-size: .74rem; }
 .audit-card input[data-suggested] { border-color: #648ab8; background: #eaf3ff; }
 .audit-reject { justify-self: start; color: var(--muted); font-size: .8rem; }
+.audit-confirm-card { justify-self: start; font-size: .85rem; }
 .audit-card .audit-readout { grid-column: 1 / -1; color: var(--muted); font-size: .88rem; }
 .audit-confirm {
   position: sticky;

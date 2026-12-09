@@ -22,6 +22,7 @@ export type Reading = {
   values: (SkillLevel | null)[];
   count: number | null;
   verified: boolean;
+  nameVerified?: boolean;
 } & ({
   screen: 'items';
   icon?: Feature;
@@ -388,7 +389,7 @@ function fallbackSkillTemplates(screen: SkillScreen) {
   return normalSkillFontExamples;
 }
 export function suggestServantIdentity(row: Reading, pack: Learning, partialAtlas = false) {
-  if (row.verified || row.screen === 'items' || !row.portrait) return;
+  if (row.verified || row.nameVerified || row.screen === 'items' || !row.portrait) return;
   const known = confirmedReference(row, row.portrait.centered, pack.servants);
   if (known) {
     row.code = known;
