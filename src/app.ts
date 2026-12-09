@@ -68,7 +68,8 @@ let appliedRows = new WeakSet<Reading>();
 let scopeChoice: SkillScope | 'auto' = 'auto', savedScope: SkillScope | undefined, resultScope: SkillScope = 'normal';
 let reviewEpoch = 0, backgroundReview = Promise.resolve(), reviewScheduled = false;
 let servantRefreshPending = false, servantRefreshRunning = false;
-let atlasFaces: Reference[] = [], atlasFaceRequest: AbortController | undefined, atlasFacesStarted = false;
+let atlasFaces: Reference[] = [], atlasPeople: NamedEntry[] = [];
+let atlasFaceRequest: AbortController | undefined, atlasFacesStarted = false, atlasFacesPartial = false;
 const pendingEdits = new Map<string, Reading>();
 let learning = emptyLearning(), plan: Plan = emptyPlan(), result: Result | null = null;
 let verifiedLearning = emptyLearning();
@@ -136,7 +137,7 @@ function queueReviewEdit(row: Reading) {
         (!reading.code || (reading.screen === 'items' ? reading.count === null : reading.values.some(value => value === null))));
       const output = await reviewInWorker({
         learning, verified: verifiedLearning, edits, pending: rows.map(smallReading),
-        atlasFaces: edits.some(row => row.screen !== 'items') ? atlasFaces : undefined,
+        atlasFaces: edits.some(row => row.screen !== 'items') ? atlasFaces : undefined, atlasFacesPartial,
       });
       if (epoch !== reviewEpoch) continue;
       learning = output.learning;
@@ -174,14 +175,14 @@ async function refreshLoadedServantNames() {
   const epoch = reviewEpoch;
   try {
     await backgroundReview;
-    const stored = await readVerifiedLearning();
+    const stored = await readVerifiedLearning().catch(() => verifiedLearning);
     if (epoch !== reviewEpoch) return;
     verifiedLearning = stored;
     const rows = allRows().filter(row => row.screen !== 'items' && row.portrait && !row.verified && !appliedRows.has(row));
     if (!rows.length) return;
     const snapshot = rows.map(smallReading);
     const {pending} = await reviewInWorker({
-      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true, atlasFaces,
+      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true, atlasFaces, atlasFacesPartial,
     });
     if (epoch !== reviewEpoch) return;
     let changed = false;
@@ -209,6 +210,12 @@ function atlasFaceStatus(message: string, retry = false) {
   button.disabled = !retry;
   button.hidden = reviewKind === 'items' || !retry;
 }
+function applyAtlasFaces(references: Reference[], partial: boolean) {
+  atlasFaces = references;
+  atlasFacesPartial = partial;
+  servantRefreshPending = true;
+  void refreshLoadedServantNames();
+}
 async function loadAtlasFaces() {
   if (atlasFaceRequest) return;
   atlasFacesStarted = true;
@@ -216,15 +223,24 @@ async function loadAtlasFaces() {
   atlasFaceRequest = request;
   atlasFaceStatus('Atlas Academyの顔見本を準備中…');
   try {
-    const result = await atlasFaceGalleryInWorker(({finished,total}) => {
-      if (!request.signal.aborted) atlasFaceStatus(`Atlas Academyの顔見本を取得中 ${fmt(finished)} / ${fmt(total)}`);
+    const result = await atlasFaceGalleryInWorker(({finished,total,people:directory,partial}) => {
+      if (request.signal.aborted) return;
+      if (directory?.length) {
+        atlasPeople = directory;
+        for (const entry of directory) {
+          if (people.has(entry.id)) continue;
+          people.set(entry.id, entry.name);
+          peopleLabels.set(entry.id, servantLabel(entry));
+        }
+        if (view === 'review') renderReview();
+      }
+      if (partial) applyAtlasFaces(partial, true);
+      atlasFaceStatus(`Atlas Academyの顔見本を取得中 ${fmt(finished)} / ${fmt(total)}`);
     }, request.signal);
     if (request.signal.aborted) return;
-    atlasFaces = result.references;
     atlasFaceStatus(result.missing ? `顔見本${fmt(result.missing)}枚を取得できませんでした。` :
       'Atlas Academyの顔見本を読み込みました。', !!result.missing);
-    servantRefreshPending = true;
-    void refreshLoadedServantNames();
+    applyAtlasFaces(result.references, !!result.missing);
   } catch (error) {
     if (!request.signal.aborted) atlasFaceStatus(errorText(error), true);
   } finally {
@@ -519,7 +535,10 @@ function directoryPicker(items: boolean, initialCode = '') {
     choose,
     async load() {
       try {
-        list = await loadDirectory(items);
+        list = await loadDirectory(items).catch(error => {
+          if (!items && atlasPeople.length) return atlasPeople;
+          throw error;
+        });
         if (items) list = list.filter(isSkillMaterial).sort((a, b) => materialOrder(a.background) - materialOrder(b.background));
         if (!input.isConnected) return;
         if (selectedCode) {
@@ -1060,6 +1079,7 @@ on('deleteSaved', 'click', () => {
   atlasFaceRequest?.abort();
   atlasFaceRequest = undefined;
   atlasFaces = [];
+  atlasFacesPartial = false;
   atlasFacesStarted = false;
   atlasFaceStatus('');
   reviewEpoch++;

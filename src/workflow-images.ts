@@ -365,7 +365,7 @@ function fallbackSkillTemplates(screen: SkillScreen) {
     angularSkillGlyph(9, 2.1), angularSkillGlyph(10, 2.5)];
   return normalSkillFontExamples;
 }
-export function suggestServantIdentity(row: Reading, pack: Learning) {
+export function suggestServantIdentity(row: Reading, pack: Learning, partialAtlas = false) {
   if (row.verified || row.screen === 'items' || !row.portrait) return;
   const known = confirmedReference(row, row.portrait.centered, pack.servants);
   if (known) {
@@ -373,7 +373,7 @@ export function suggestServantIdentity(row: Reading, pack: Learning) {
     row.candidateIds = [known];
     return;
   }
-  const {id, candidates} = suggestServant(row.portrait, savedServantReferences(pack));
+  const {id, candidates} = suggestServant(row.portrait, savedServantReferences(pack), partialAtlas);
   row.code = id;
   row.candidateIds = candidates;
 }
@@ -384,7 +384,7 @@ function confirmedReference(row: Reading, feature: Feature, references: Referenc
   return '';
 }
 
-export function suggestReading(row: Reading, pack: Learning) {
+export function suggestReading(row: Reading, pack: Learning, partialAtlas = false) {
   if (row.verified)
     return;
   if (row.screen === 'items' && row.icon) {
@@ -413,7 +413,7 @@ export function suggestReading(row: Reading, pack: Learning) {
 
   }
   else if (row.screen !== 'items' && row.portrait) {
-    suggestServantIdentity(row, pack);
+    suggestServantIdentity(row, pack, partialAtlas);
     if (!row.outline)
       return;
     const mode = skillMode(row.screen);

@@ -77,7 +77,7 @@ export function rankServantReferences(features: PortraitFeatures, pack: ServantR
   return rank([features.legacy], pack.legacy, .65, .18);
 }
 
-export function suggestServant(features: PortraitFeatures, pack: ServantReferences) {
+export function suggestServant(features: PortraitFeatures, pack: ServantReferences, partialAtlas = false) {
   const {rgb} = features.centered;
   const hasDetail = rgb.some((value, i) => Math.abs(value - rgb[i % 3]) > 12);
   if (!hasDetail) return { id: '', candidates: [] as string[] };
@@ -113,7 +113,8 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
     const atlasFaces = pack.centered.filter(ref => ref.variant.startsWith(ATLAS_PILOT_VARIANT_PREFIX));
     const [best, next] = rank(features.iconRegions ?? [features.centered], atlasFaces, .35, .22);
     // Atlas face icons suggest a name. Automatic assignment uses confirmed screenshot references.
-    if (best && best.distance <= .15 && (!next || next.distance - best.distance >= .04) && !candidates.includes(best.id))
+    const cutoff = partialAtlas ? .11 : .15;
+    if (best && best.distance <= cutoff && (!next || next.distance - best.distance >= .04) && !candidates.includes(best.id))
       candidates.push(best.id);
   }
   return {id, candidates};

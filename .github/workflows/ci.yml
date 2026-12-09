@@ -83,7 +83,7 @@ jobs:
           grep -Fq 'id="atlasFaceStatus"' "$RUNNER_TEMP/pages-index.html"
           grep -Fq 'href="./verification.html"' "$RUNNER_TEMP/pages-index.html"
           curl "${curl_options[@]}" "$site/atlas-face-catalog.json" -o "$RUNNER_TEMP/pages-atlas-faces.json"
-          jq -e '.schemaVersion == 1 and (.servants | type == "object" and length > 0)' "$RUNNER_TEMP/pages-atlas-faces.json"
+          jq -e '.schemaVersion == 1 and (.servants | type == "object" and length > 0) and ((.servants | keys) == (.names | keys))' "$RUNNER_TEMP/pages-atlas-faces.json"
           curl "${curl_options[@]}" "$site/verification.html" -o "$RUNNER_TEMP/pages-verification.html"
           grep -Fq 'id="auditTruthOut"' "$RUNNER_TEMP/pages-verification.html"
           grep -Fq 'マイルームの素材所持数一覧' "$RUNNER_TEMP/pages-verification.html"

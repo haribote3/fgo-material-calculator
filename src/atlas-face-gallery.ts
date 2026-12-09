@@ -1,34 +1,62 @@
 import { ATLAS_FACE_CACHE_PREFIX, atlasFaceCacheKeys, openPlannerDb, PLANNER_STORE } from './planner-storage.js';
 import { isId, type Reference } from './recognition-core.js';
 import { ATLAS_PILOT_VARIANT_PREFIX } from './servant-references.js';
+import { classLabel, type NamedEntry } from './workflow-data.js';
 import { faceIconReference } from './workflow-images.js';
 
 const assetRoot = 'https://static.atlasacademy.io/JP/Faces/';
 const maxBytes = 4 * 1024 * 1024;
 type CachedFace = Pick<Reference, 'sourceSha256' | 'feature'> & { filename: string };
-export type FaceProgress = { finished: number; total: number; missing: number };
+export type FaceProgress = { finished: number; total: number; missing: number; people?: NamedEntry[]; partial?: Reference[] };
+
+async function download<T>(url: string | URL, signal: AbortSignal, read: (response: Response) => Promise<T>, init?: RequestInit) {
+  signal.throwIfAborted();
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal.reason);
+  signal.addEventListener('abort', cancel, {once:true});
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    return await read(await fetch(url, {...init, signal:controller.signal}));
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', cancel);
+  }
+}
 
 async function atlasFaceFiles(signal: AbortSignal) {
-  const response = await fetch(new URL('./atlas-face-catalog.json', import.meta.url), {
-    signal:AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-  });
-  if (!response.ok) throw new Error('顔見本の一覧を読み込めませんでした。');
-  const data = await response.json() as {schemaVersion?: unknown; servants?: Record<string, unknown>};
+  const data = await download(new URL('./atlas-face-catalog.json', import.meta.url), signal, async response => {
+    if (!response.ok) throw new Error('顔見本の一覧を読み込めませんでした。');
+    return response.json() as Promise<{schemaVersion?: unknown; servants?: Record<string, unknown>;
+      names?: Record<string, {name?: unknown; className?: unknown}>}>;
+  }, {cache:'no-cache'});
   if (data?.schemaVersion !== 1 || !data.servants || typeof data.servants !== 'object')
     throw new Error('顔見本の一覧形式を読み取れませんでした。');
+  const people: NamedEntry[] = [];
+  const entries = new Map<string,string[]>();
   const files = new Map<string, Set<string>>();
+  let rounds = 0;
   for (const [id, names] of Object.entries(data.servants)) {
     if (!isId(id) || !Array.isArray(names) || !names.length) throw new Error('顔見本の図鑑番号を確認できませんでした。');
-    for (const filename of names) {
-      if (typeof filename !== 'string' || !/^f_\d+(?:_group)?\.png$/.test(filename))
-        throw new Error('顔見本のファイル名を確認できませんでした。');
+    if (names.some(filename => typeof filename !== 'string' || !/^f_\d+(?:_group)?\.png$/.test(filename)))
+      throw new Error('顔見本のファイル名を確認できませんでした。');
+    entries.set(id, names);
+    rounds = Math.max(rounds, names.length);
+    const person = data.names?.[id];
+    if (typeof person?.name === 'string' && person.name.trim())
+      people.push({id, name:person.name, classLabel:classLabel(person.className)});
+  }
+  // Obtain one image per servant before downloading more variants for the same ID.
+  for (let i=0; i<rounds; i++) {
+    for (const [id, names] of entries) {
+      const filename = names[i];
+      if (!filename) continue;
       const ids = files.get(filename) ?? new Set();
       ids.add(id);
       files.set(filename, ids);
     }
   }
   if (!files.size) throw new Error('顔見本の一覧が空です。');
-  return files;
+  return {files, people};
 }
 
 function readFaceCache(db: IDBDatabase): Promise<CachedFace[]> {
@@ -51,26 +79,43 @@ function writeFaceCache(db: IDBDatabase, faces: CachedFace[]) {
 }
 
 async function downloadFace(filename: string, id: string, signal: AbortSignal): Promise<CachedFace> {
-  const response = await fetch(assetRoot + filename, {
+  const image = await download(assetRoot + filename, signal, async response => {
+    if (!response.ok || Number(response.headers.get('content-length')) > maxBytes)
+      throw new Error('顔見本を取得できませんでした。');
+    return response.blob();
+  }, {
     credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
   });
-  if (!response.ok || Number(response.headers.get('content-length')) > maxBytes)
-    throw new Error('顔見本を取得できませんでした。');
-  const image = await response.blob();
   const {sourceSha256, feature} = await faceIconReference(new File([image], filename, {type:image.type}), id);
   return {filename, sourceSha256, feature};
 }
 
+function galleryReferences(portraits: Map<string, CachedFace>, files: Map<string, Set<string>>) {
+  const references = new Map<string, Reference>();
+  for (const {filename, feature, sourceSha256} of portraits.values()) {
+    for (const id of files.get(filename)!) {
+      const variant = `${ATLAS_PILOT_VARIANT_PREFIX}${id}:${sourceSha256.slice(0,48)}`;
+      references.set(variant, {id, variant, label:id, feature, sourceSha256});
+    }
+  }
+  return [...references.values()];
+}
+
 export async function loadAtlasFaceGallery(progress: (value: FaceProgress) => void, signal: AbortSignal) {
-  const files = await atlasFaceFiles(signal);
+  const {files,people} = await atlasFaceFiles(signal);
   const db = await openPlannerDb().catch(() => undefined);
   try {
     const cached = db ? await readFaceCache(db).catch(() => []) : [];
     const portraits = new Map(cached.filter(face => files.has(face.filename)).map(face => [face.filename, face]));
     const pending = [...files].filter(([filename]) => !portraits.has(filename));
     const status: FaceProgress = {finished:portraits.size, total:files.size, missing:0};
-    progress({...status});
+    let nextPreview = 192;
+    const preview = () => {
+      if (portraits.size < nextPreview || status.total - status.finished < 192) return undefined;
+      nextPreview = portraits.size >= 960 ? Infinity : 960;
+      return galleryReferences(portraits, files);
+    };
+    progress({...status, people, partial:preview()});
     const checkpoint: CachedFace[] = [];
     let failedBatches = 0;
     for (let offset = 0; offset < pending.length; offset += 6) {
@@ -94,20 +139,13 @@ export async function loadAtlasFaceGallery(progress: (value: FaceProgress) => vo
       if (checkpoint.length >= 48 || status.finished === status.total || unavailable) {
         if (db && checkpoint.length) await writeFaceCache(db, checkpoint).catch(() => {});
         checkpoint.length = 0;
-        progress({...status});
+        progress({...status, partial:unavailable ? undefined : preview()});
       }
       if (unavailable) break;
     }
     if (!portraits.size) throw new Error('Atlas Academyの顔見本を取得できませんでした。');
 
-    const references = new Map<string, Reference>();
-    for (const {filename, feature, sourceSha256} of portraits.values()) {
-      for (const id of files.get(filename)!) {
-        const variant = `${ATLAS_PILOT_VARIANT_PREFIX}${id}:${sourceSha256.slice(0,48)}`;
-        references.set(variant, {id, variant, label:id, feature, sourceSha256});
-      }
-    }
-    return {references:[...references.values()], missing:status.missing};
+    return {references:galleryReferences(portraits,files), missing:status.missing};
   } finally {
     db?.close();
   }

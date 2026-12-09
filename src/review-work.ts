@@ -9,6 +9,7 @@ export type ReviewWork = {
   pending: Reading[];
   servantNamesOnly?: boolean;
   atlasFaces?: Reference[];
+  atlasFacesPartial?: boolean;
 };
 
 export function smallReading(row: Reading): Reading {
@@ -17,7 +18,7 @@ export function smallReading(row: Reading): Reading {
     : { ...row, preview: '', levelPreview: undefined, portraitPreview: undefined };
 }
 
-export function runReviewWork({learning, verified, edits, pending, servantNamesOnly, atlasFaces}: ReviewWork) {
+export function runReviewWork({learning, verified, edits, pending, servantNamesOnly, atlasFaces, atlasFacesPartial}: ReviewWork) {
   for (const edit of edits) learnRow(edit, learning);
   const references = mergeLearning(verified, learning);
   if (atlasFaces?.length) {
@@ -26,15 +27,16 @@ export function runReviewWork({learning, verified, edits, pending, servantNamesO
   }
   const skillModes = new Set(edits.filter(row => row.screen !== 'items').map(row => row.screen === 'normal' ? 'normal' : 'append'));
   const itemsChanged = edits.some(row => row.screen === 'items');
+  const partial = !!(atlasFaces?.length && atlasFacesPartial);
   for (const row of pending) {
     if (servantNamesOnly) {
-      suggestServantIdentity(row, references);
+      suggestServantIdentity(row, references, partial);
     } else if (row.screen === 'items' ? itemsChanged : skillModes.has(row.screen === 'normal' ? 'normal' : 'append')) {
       const priorCode = row.code;
-      suggestReading(row, references);
+      suggestReading(row, references, partial);
       row.code ||= priorCode;
     } else if (row.screen !== 'items' && skillModes.size && !row.code) {
-      suggestServantIdentity(row, references);
+      suggestServantIdentity(row, references, partial);
     }
   }
   return {learning, pending};

@@ -18,7 +18,7 @@ const classLabels: Record<string, string> = {
   saber: '剣', archer: '弓', lancer: '槍', rider: '騎', caster: '術', assassin: '殺', berserker: '狂', shielder: '盾',
   ruler: '裁', avenger: '讐', alterego: '分', mooncancer: '月', foreigner: '降', pretender: '詐', beast: '獣',
 };
-function classLabel(value: unknown) {
+export function classLabel(value: unknown) {
   if (typeof value !== 'string') return undefined;
   const key = value.toLowerCase();
   return key.startsWith('beast') || key.startsWith('unbeast') ? '獣' : classLabels[key];

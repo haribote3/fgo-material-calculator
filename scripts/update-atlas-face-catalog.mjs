@@ -6,6 +6,7 @@ if (!basicPath || !nicePath) throw new Error('指定順は basic_servant.json、
 const basic = JSON.parse(readFileSync(basicPath, 'utf8'));
 const nice = JSON.parse(readFileSync(nicePath, 'utf8'));
 const people = new Map();
+const names = {};
 const playable = row => Number.isSafeInteger(row.collectionNo) && row.collectionNo > 0 &&
   (row.type === 'normal' || row.type === 'heroine');
 const facePath = /^https:\/\/static\.atlasacademy\.io\/JP\/Faces\/(f_\d+(?:_group)?\.png)$/;
@@ -20,6 +21,9 @@ for (const row of basic.filter(playable)) {
   const faces = people.get(row.collectionNo) ?? new Set();
   addFace(faces, row.face);
   people.set(row.collectionNo, faces);
+  if (typeof row.name !== 'string' || !row.name.trim() || typeof row.className !== 'string')
+    throw new Error(`サーヴァント名を確認できませんでした: ${row.collectionNo}`);
+  names[row.collectionNo] = {name:row.name, className:row.className};
 }
 const withDetails = new Set();
 for (const row of nice.filter(playable)) {
@@ -34,5 +38,5 @@ for (const row of nice.filter(playable)) {
 }
 if (!people.size || withDetails.size !== people.size) throw new Error('日本版の顔アイコン一覧に不足があります。');
 const servants = Object.fromEntries([...people].map(([id, faces]) => [id, [...faces].sort()]));
-writeFileSync(new URL('../data/atlas-face-catalog.json', import.meta.url), JSON.stringify({schemaVersion:1, servants}) + '\n');
+writeFileSync(new URL('../data/atlas-face-catalog.json', import.meta.url), JSON.stringify({schemaVersion:1, servants, names}) + '\n');
 console.log(`${people.size}騎・${new Set(Object.values(servants).flat()).size}枚`);

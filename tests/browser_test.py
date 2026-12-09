@@ -584,6 +584,7 @@ try:
         asset_host='https://static.atlasacademy.io'
         atlas_faces={}
         atlas_catalog=None
+        atlas_directory_blocked=False
         material={'id':701,'name':'架空の素材','type':'skillLvUp','uses':['skill'],'background':'bronze'}
         silver={'id':7030,'name':'架空の銀素材','type':'skillLvUp','uses':['skill'],'background':'silver'}
         gold={'id':7020,'name':'架空の金素材','type':'skillLvUp','uses':['skill'],'background':'gold'}
@@ -618,7 +619,10 @@ try:
                 route.continue_()
             elif url.startswith(api) and url[len(api):] in routes:
                 api_calls.append((route.request.method,url[len(api):],route.request.post_data))
-                route.fulfill(json=routes[url[len(api):]],headers={'access-control-allow-origin':'*'})
+                if atlas_directory_blocked and url.endswith('/basic_servant.json'):
+                    route.fulfill(status=503,headers={'access-control-allow-origin':'*'})
+                else:
+                    route.fulfill(json=routes[url[len(api):]],headers={'access-control-allow-origin':'*'})
             elif url in atlas_faces:
                 api_calls.append((route.request.method,url,route.request.post_data))
                 asset=atlas_faces[url]
@@ -1162,6 +1166,39 @@ try:
             return !(await readWorkflow()).learning.servants.some(ref=>ref.variant.startsWith('atlas-face:'));
         }""")
         print('PASS Atlas gallery fetches ascensions and costumes automatically, retries failures and restores its own cache')
+        matching_atlas_face=isolated.evaluate("""async encoded => {
+            const {inspectScreenshot, emptyLearning} = await import('./workflow-images.js');
+            const {atlasPortraitRegion, portraitRegion} = await import('./servant-references.js');
+            const bytes = Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0));
+            const file = new File([bytes], 'atlas-match.png');
+            const {rows} = await inspectScreenshot(file, '0'.repeat(64), emptyLearning(), 'normal');
+            const portrait = await createImageBitmap(file);
+            const crop = portraitRegion(rows[0].bounds);
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 128;
+            const {x,y,w,h} = atlasPortraitRegion(canvas.width);
+            canvas.getContext('2d').drawImage(portrait,crop.x,crop.y,crop.w,crop.h,x,y,w,h);
+            portrait.close();
+            return canvas.toDataURL().split(',')[1];
+        }""",base64.b64encode(synthetic['buffer']).decode())
+        atlas_directory_blocked=True
+        atlas_catalog={'schemaVersion':1,'servants':{'137':['f_2001003.png']},
+                       'names':{'137':{'name':'カタログの名前','className':'archer'}}}
+        atlas_faces[face_root+'f_2001003.png']=base64.b64decode(matching_atlas_face)
+        fallback_workflow=b.new_context(viewport={'width':1200,'height':900})
+        fallback_workflow.route('**/*',app_route)
+        fallback_workflow.add_init_script('AbortSignal.any = undefined; AbortSignal.timeout = undefined; Worker = undefined;')
+        fallback_app=fallback_workflow.new_page()
+        fallback_app.on('pageerror',lambda e:errors.append(str(e)))
+        fallback_app.goto(origin+'/dist/index.html')
+        expect(fallback_app.locator('#pick')).to_be_enabled()
+        fallback_app.locator('#screenshots').set_input_files(synthetic)
+        expect(fallback_app.locator('#openReview')).to_be_enabled()
+        fallback_app.locator('#openReview').click()
+        expect(fallback_app.locator('#atlasFaceStatus')).to_have_text('Atlas Academyの顔見本を読み込みました。')
+        expect(fallback_app.locator('#reviewTable')).to_contain_text('弓 カタログの名前（候補）')
+        fallback_workflow.close()
+        print('PASS Atlas candidates display with bundled names when the name API and newer browser facilities are unavailable')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors

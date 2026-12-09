@@ -10,7 +10,7 @@
 
 「設定 → サーヴァント識別データ」から、手元の正方形の顔アイコンを一度に100枚まで追加できます。Atlas Academyの元のファイル名を使うと、公開のサーヴァント一覧から図鑑番号を照合します。図鑑番号を付けたファイル名でも追加できます。
 
-顔アイコンの一覧を更新するときは、Atlas Academyの日本版エクスポートを使って `node scripts/update-atlas-face-catalog.mjs basic_servant.json nice_servant.json` を実行します。生成される一覧には図鑑番号とファイル名が入ります。[Atlas Academyの日本版エクスポート](https://api.atlasacademy.io/export/JP/)
+顔アイコンの一覧を更新するときは、Atlas Academyの日本版エクスポートを使って `node scripts/update-atlas-face-catalog.mjs basic_servant.json nice_servant.json` を実行します。生成される一覧には図鑑番号、名前、クラス、顔アイコンのファイル名が入ります。[Atlas Academyの日本版エクスポート](https://api.atlasacademy.io/export/JP/)
 
 読み取り結果の「素材」を開くと、個数に加えて日本語の素材名を照合します。読み取った素材名は候補表示され、ユーザーが確認した行を計算に使います。OCRはブラウザ内で実行し、初回はサイトから認識モデルを読み込みます。
 
