@@ -7,7 +7,8 @@ import { reviewInWorker, smallReading } from './review-work.js';
 import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import { materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
-import { loadAtlasFacePilot } from './atlas-face-pilot.js';
+import { atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
+import type { Reference } from './recognition-core.js';
 import type { Screen } from './layout-core.js';
 import type { SkillLevel } from './skill-core.js';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -67,6 +68,7 @@ let appliedRows = new WeakSet<Reading>();
 let scopeChoice: SkillScope | 'auto' = 'auto', savedScope: SkillScope | undefined, resultScope: SkillScope = 'normal';
 let reviewEpoch = 0, backgroundReview = Promise.resolve(), reviewScheduled = false;
 let servantRefreshPending = false, servantRefreshRunning = false;
+let atlasFaces: Reference[] = [], atlasFaceRequest: AbortController | undefined, atlasFacesStarted = false;
 const pendingEdits = new Map<string, Reading>();
 let learning = emptyLearning(), plan: Plan = emptyPlan(), result: Result | null = null;
 let verifiedLearning = emptyLearning();
@@ -132,7 +134,10 @@ function queueReviewEdit(row: Reading) {
       pendingEdits.clear();
       const rows = allRows().filter(reading => !reading.verified && !appliedRows.has(reading) &&
         (!reading.code || (reading.screen === 'items' ? reading.count === null : reading.values.some(value => value === null))));
-      const output = await reviewInWorker({learning, verified: verifiedLearning, edits, pending: rows.map(smallReading)});
+      const output = await reviewInWorker({
+        learning, verified: verifiedLearning, edits, pending: rows.map(smallReading),
+        atlasFaces: edits.some(row => row.screen !== 'items') ? atlasFaces : undefined,
+      });
       if (epoch !== reviewEpoch) continue;
       learning = output.learning;
       let changed = false;
@@ -176,7 +181,7 @@ async function refreshLoadedServantNames() {
     if (!rows.length) return;
     const snapshot = rows.map(smallReading);
     const {pending} = await reviewInWorker({
-      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true,
+      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true, atlasFaces,
     });
     if (epoch !== reviewEpoch) return;
     let changed = false;
@@ -196,6 +201,40 @@ async function refreshLoadedServantNames() {
     servantRefreshRunning = false;
     if (servantRefreshPending) void refreshLoadedServantNames();
   }
+}
+function atlasFaceStatus(message: string, retry = false) {
+  setStatus('atlasFaceStatus', message, retry);
+  el('atlasFaceStatus').hidden = reviewKind === 'items' || !message;
+  const button = el<HTMLButtonElement>('atlasFaceRetry');
+  button.disabled = !retry;
+  button.hidden = reviewKind === 'items' || !retry;
+}
+async function loadAtlasFaces() {
+  if (atlasFaceRequest) return;
+  atlasFacesStarted = true;
+  const request = new AbortController();
+  atlasFaceRequest = request;
+  atlasFaceStatus('Atlas Academyの顔見本を準備中…');
+  try {
+    const result = await atlasFaceGalleryInWorker(({finished,total}) => {
+      if (!request.signal.aborted) atlasFaceStatus(`Atlas Academyの顔見本を取得中 ${fmt(finished)} / ${fmt(total)}`);
+    }, request.signal);
+    if (request.signal.aborted) return;
+    atlasFaces = result.references;
+    atlasFaceStatus(result.missing ? `顔見本${fmt(result.missing)}枚を取得できませんでした。` :
+      'Atlas Academyの顔見本を読み込みました。', !!result.missing);
+    servantRefreshPending = true;
+    void refreshLoadedServantNames();
+  } catch (error) {
+    if (!request.signal.aborted) atlasFaceStatus(errorText(error), true);
+  } finally {
+    if (atlasFaceRequest === request) atlasFaceRequest = undefined;
+  }
+}
+function matchAtlasFaces() {
+  if (!allRows().some(row => row.screen !== 'items' && row.portrait && !row.code && !row.verified)) return;
+  if (atlasFaces.length) servantRefreshPending = true;
+  else if (!atlasFacesStarted) void loadAtlasFaces();
 }
 function dirty(clearVerifiedLearning = false) { revision++; result = null; save(clearVerifiedLearning); }
 function showView(target: string) {
@@ -277,6 +316,7 @@ async function reconsider(c: Capture, screen: Screen) {
   finally {
     intake = false;
     renderCaptures();
+    matchAtlasFaces();
     void refreshLoadedServantNames();
   }
 }
@@ -324,6 +364,7 @@ async function importFiles(files: File[], fromReview: boolean) {
     setStatus(status, [`${added}枚を追加`, duplicates ? `同じ画像${duplicates}枚を除外` : '', unresolved ? `${unresolved}枚はスクショ取込で確認してください` : '', ...messages].filter(Boolean).join('。'), !!messages.length);
     if (view === 'review')
       showReview();
+    matchAtlasFaces();
     void refreshLoadedServantNames();
   }
 }
@@ -530,6 +571,8 @@ function renderReview() {
   const items = reviewKind === 'items', stats = reviewKind === 'normal' || reviewKind === 'append';
   const names = items ? materials : peopleLabels;
   el('itemNameStatus').hidden = !items || !el('itemNameStatus').textContent;
+  el('atlasFaceStatus').hidden = items || !el('atlasFaceStatus').textContent;
+  el('atlasFaceRetry').hidden = items || el<HTMLButtonElement>('atlasFaceRetry').disabled;
   const count = stats ? slotCount[reviewKind as SkillMode] : 0;
   const headers = [items ? '素材' : 'サーヴァント'];
   if (stats || items) headers.push(stats ? 'レベル' : '所持数');
@@ -934,27 +977,7 @@ async function addServantReferences(incoming: ServantReferences, epoch = reviewE
   if (epoch !== reviewEpoch) return;
   return added;
 }
-on('atlasFacePilot', 'click', async () => {
-  const button = el<HTMLButtonElement>('atlasFacePilot'), epoch = reviewEpoch;
-  button.disabled = true;
-  setStatus('servantRefsStatus', 'Atlas Academyの顔見本を準備中…');
-  try {
-    const {references, skipped} = await loadAtlasFacePilot(await loadDirectory(false), (done, total) => {
-      if (epoch === reviewEpoch) setStatus('servantRefsStatus', `顔見本を取得中 ${done} / ${total}`);
-    });
-    const added = await addServantReferences(references, epoch);
-    if (added === undefined) return;
-    setStatus('servantRefsStatus', [
-      `${references.centered.length}騎の顔見本を取得し、${added}件追加しました。`,
-      skipped ? `${skipped}騎の顔見本は取得できませんでした。` : '',
-      '見本はこのブラウザに保存し、未確定のサーヴァント名の候補に使います。',
-    ].filter(Boolean).join(' '));
-  } catch (error) {
-    if (epoch === reviewEpoch) setStatus('servantRefsStatus', errorText(error), true);
-  } finally {
-    button.disabled = false;
-  }
-});
+on('atlasFaceRetry', 'click', () => void loadAtlasFaces());
 on('servantFacesPick', 'click', () => el('servantFacesIn').click());
 on('servantFacesIn', 'change', async () => {
   const input = el<HTMLInputElement>('servantFacesIn');
@@ -1034,6 +1057,11 @@ on('deleteSaved', 'click', () => {
   savedScope = undefined;
   learning = emptyLearning();
   verifiedLearning = emptyLearning();
+  atlasFaceRequest?.abort();
+  atlasFaceRequest = undefined;
+  atlasFaces = [];
+  atlasFacesStarted = false;
+  atlasFaceStatus('');
   reviewEpoch++;
   pendingEdits.clear();
   captures.clear();

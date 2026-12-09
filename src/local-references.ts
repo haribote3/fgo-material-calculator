@@ -5,10 +5,10 @@ export async function imageDigest(file: File) {
   return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function localImageFeature(canvas: HTMLCanvasElement) {
-  const square = document.createElement('canvas');
+export function localImageFeature(canvas: HTMLCanvasElement | OffscreenCanvas) {
+  const square = typeof document === 'undefined' ? new OffscreenCanvas(32, 32) : document.createElement('canvas');
   square.width = square.height = 32;
-  const ctx = square.getContext('2d')!;
+  const ctx = square.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
   ctx.drawImage(canvas, 0, 0, 32, 32);
   return feature32(ctx.getImageData(0, 0, 32, 32).data);
 }

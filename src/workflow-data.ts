@@ -1,5 +1,5 @@
 import { calculate, emptyPlan, materialTier, materialUses, normalizeAtlasServant, validatePlan, type Catalog, type Individual, type Level, type MaterialTier, type Plan, type Servant } from './material-core.js';
-import { openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
+import { atlasFaceCacheKeys, openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
 export const API = 'https://api.atlasacademy.io';
 export const skillModes = ['normal', 'append'] as const;
 export type SkillMode = typeof skillModes[number];
@@ -10,7 +10,6 @@ export type NamedEntry = {
   name: string;
   classLabel?: string;
   atlasIds?: string[];
-  faceUrl?: string;
   type?: string;
   uses?: string[];
   background?: MaterialTier;
@@ -128,7 +127,6 @@ export class AtlasData {
       const entry: NamedEntry = { id, name: data.name };
       if (key === 'collectionNo') {
         entry.classLabel = classLabel(data.className) ?? previous?.classLabel;
-        entry.faceUrl = previous?.faceUrl ?? (typeof data.face === 'string' ? data.face : undefined);
         if (Number.isSafeInteger(data.id) && data.id > 0)
           entry.atlasIds = [...new Set([...(previous?.atlasIds ?? []), String(data.id)])];
       } else {
@@ -226,7 +224,10 @@ export async function saveWorkflow(plan: Plan, learning: unknown, clearVerifiedL
       tx.onabort = () => reject(tx.error);
       const store = tx.objectStore(PLANNER_STORE);
     store.put({ plan, learning, scope }, SAVE_KEY);
-      if (clearVerifiedLearning) store.delete(VERIFIED_LEARNING_ENTRY);
+      if (clearVerifiedLearning) {
+        store.delete(VERIFIED_LEARNING_ENTRY);
+        store.delete(atlasFaceCacheKeys());
+      }
     });
   }
   finally {

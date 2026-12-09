@@ -1,4 +1,6 @@
 import { learnRow, mergeLearning, suggestReading, suggestServantIdentity, type Learning, type Reading } from './workflow-images.js';
+import { ATLAS_PILOT_VARIANT_PREFIX } from './servant-references.js';
+import type { Reference } from './recognition-core.js';
 
 export type ReviewWork = {
   learning: Learning;
@@ -6,6 +8,7 @@ export type ReviewWork = {
   edits: Reading[];
   pending: Reading[];
   servantNamesOnly?: boolean;
+  atlasFaces?: Reference[];
 };
 
 export function smallReading(row: Reading): Reading {
@@ -14,9 +17,13 @@ export function smallReading(row: Reading): Reading {
     : { ...row, preview: '', levelPreview: undefined, portraitPreview: undefined };
 }
 
-export function runReviewWork({learning, verified, edits, pending, servantNamesOnly}: ReviewWork) {
+export function runReviewWork({learning, verified, edits, pending, servantNamesOnly, atlasFaces}: ReviewWork) {
   for (const edit of edits) learnRow(edit, learning);
   const references = mergeLearning(verified, learning);
+  if (atlasFaces?.length) {
+    references.servants = references.servants.filter(ref => !ref.variant.startsWith(ATLAS_PILOT_VARIANT_PREFIX));
+    references.servants.push(...atlasFaces);
+  }
   const skillModes = new Set(edits.filter(row => row.screen !== 'items').map(row => row.screen === 'normal' ? 'normal' : 'append'));
   const itemsChanged = edits.some(row => row.screen === 'items');
   for (const row of pending) {

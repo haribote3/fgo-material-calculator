@@ -117,7 +117,10 @@ export async function faceIconReference(file: File, id: string): Promise<Referen
     if (icon.width !== icon.height || icon.width < 48 || icon.width > 2048)
       throw new Error('48〜2,048pxの正方形の顔アイコンを選んでください。');
     const sha = await imageDigest(file);
-    const feature = localImageFeature(crop(icon, atlasPortraitRegion(icon.width)));
+    const {x, y, w, h} = atlasPortraitRegion(icon.width);
+    const context = glyphCanvas(w, h);
+    context.drawImage(icon, x, y, w, h, 0, 0, w, h);
+    const feature = localImageFeature(context.canvas);
     return {id, variant: `${FACE_VARIANT_PREFIX}${sha}`, label: id, sourceSha256: sha, feature};
   } finally {
     icon.close();

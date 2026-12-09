@@ -583,6 +583,7 @@ try:
         api='https://api.atlasacademy.io'
         asset_host='https://static.atlasacademy.io'
         atlas_faces={}
+        atlas_catalog=None
         material={'id':701,'name':'架空の素材','type':'skillLvUp','uses':['skill'],'background':'bronze'}
         silver={'id':7030,'name':'架空の銀素材','type':'skillLvUp','uses':['skill'],'background':'silver'}
         gold={'id':7020,'name':'架空の金素材','type':'skillLvUp','uses':['skill'],'background':'gold'}
@@ -608,7 +609,12 @@ try:
         unexpected_external=[]
         def app_route(route):
             url=route.request.url
-            if url.startswith(origin+'/'):
+            if url==origin+'/dist/atlas-face-catalog.json':
+                if atlas_catalog is None:
+                    route.fulfill(status=404)
+                else:
+                    route.fulfill(json=atlas_catalog)
+            elif url.startswith(origin+'/'):
                 route.continue_()
             elif url.startswith(api) and url[len(api):] in routes:
                 api_calls.append((route.request.method,url[len(api):],route.request.post_data))
@@ -1118,23 +1124,44 @@ try:
         expect(review_items.locator('.table-row-button')).to_have_text(
             ['素材を選ぶ','架空の素材（候補）','架空の素材'],timeout=25000)
         print('PASS review puts items without a name candidate before candidate-only and missing-quantity rows')
-        good_face=asset_host+'/JP/Faces/f_1001000.png'
-        missing_face=asset_host+'/JP/Faces/f_1003000.png'
-        atlas_faces.update({good_face:png(variant=1,size=128),missing_face:None})
-        for index,face in enumerate([good_face,'https://example.invalid/JP/Faces/f_1002000.png',missing_face]):
-            early_servants[index].update(className='saber',face=face)
-        isolated.reload()
-        isolated.locator('#settings').click()
-        isolated.get_by_text('サーヴァント識別データ',exact=True).click()
-        isolated.locator('#atlasFacePilot').click()
-        expect(isolated.locator('#servantRefsStatus')).to_contain_text('1騎の顔見本を取得し、1件追加')
-        expect(isolated.locator('#servantRefsStatus')).to_contain_text('3騎の顔見本は取得できませんでした')
-        isolated.reload()
-        assert isolated.evaluate("""async () =>
-            (await (await import('./workflow-data.js')).readWorkflow()).learning.servants.some(
-                ref => ref.id === '1' && ref.variant.startsWith('atlas-face:'))""")
-        assert {url for _,url,_ in api_calls if url.startswith(asset_host)}=={good_face,missing_face}
-        print('PASS Atlas face pilot checks asset URLs, keeps partial successes and stores references locally')
+        face_root=asset_host+'/JP/Faces/'
+        atlas_catalog={'schemaVersion':1,'servants':{
+            '268':['f_1001000.png','f_1001001.png','f_10013000.png'],
+            '137':['f_2001000.png','f_2001001.png'],
+        }}
+        atlas_faces.update({
+            face_root+'f_1001000.png':png(size=128),
+            face_root+'f_1001001.png':png(variant=1,size=128),
+            face_root+'f_10013000.png':png(variant=2,size=128),
+            face_root+'f_2001000.png':png(size=128),
+            face_root+'f_2001001.png':None,
+        })
+        start=len(api_calls)
+        def import_for_atlas():
+            isolated.locator('a[data-view="import"]').click()
+            isolated.reload()
+            expect(isolated.locator('#pick')).to_be_enabled()
+            isolated.locator('#screenshots').set_input_files(synthetic)
+            expect(isolated.locator('#openReview')).to_be_enabled()
+            isolated.locator('#openReview').click()
+        import_for_atlas()
+        expect(isolated.locator('#atlasFaceStatus')).to_have_text('顔見本1枚を取得できませんでした。')
+        images=[url for _,url,_ in api_calls[start:] if url.startswith(face_root)]
+        assert sorted(images)==sorted(atlas_faces),images
+        atlas_faces[face_root+'f_2001001.png']=png(variant=1,size=128)
+        start=len(api_calls)
+        isolated.locator('#atlasFaceRetry').click()
+        expect(isolated.locator('#atlasFaceStatus')).to_have_text('Atlas Academyの顔見本を読み込みました。')
+        assert [url for _,url,_ in api_calls[start:] if url.startswith(face_root)]==[face_root+'f_2001001.png']
+        start=len(api_calls)
+        import_for_atlas()
+        expect(isolated.locator('#atlasFaceStatus')).to_have_text('Atlas Academyの顔見本を読み込みました。')
+        assert not [url for _,url,_ in api_calls[start:] if url.startswith(face_root)]
+        assert isolated.evaluate("""async () => {
+            const {readWorkflow}=await import('./workflow-data.js');
+            return !(await readWorkflow()).learning.servants.some(ref=>ref.variant.startsWith('atlas-face:'));
+        }""")
+        print('PASS Atlas gallery fetches ascensions and costumes automatically, retries failures and restores its own cache')
         assert all(method=='GET' and body is None for method,url,body in api_calls),api_calls
         assert not unexpected_external,unexpected_external
         assert not errors,errors

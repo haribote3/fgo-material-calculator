@@ -110,10 +110,9 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
     return distance <= .185 && (gap >= .05 || aligned && gap >= .035);
   }).slice(0, 3).map(([candidate]) => candidate);
   if (!id && candidates.length < 3) {
-    const pilot = pack.centered.filter(ref => ref.variant.startsWith(ATLAS_PILOT_VARIANT_PREFIX));
-    const [best, next] = rank(features.iconRegions ?? [features.centered], pilot, .35, .22);
-    // The pilot has a single illustration per servant. Keep uncertain matches out
-    // and leave automatic assignment to confirmed screenshot references.
+    const atlasFaces = pack.centered.filter(ref => ref.variant.startsWith(ATLAS_PILOT_VARIANT_PREFIX));
+    const [best, next] = rank(features.iconRegions ?? [features.centered], atlasFaces, .35, .22);
+    // Atlas face icons suggest a name. Automatic assignment uses confirmed screenshot references.
     if (best && best.distance <= .15 && (!next || next.distance - best.distance >= .04) && !candidates.includes(best.id))
       candidates.push(best.id);
   }
