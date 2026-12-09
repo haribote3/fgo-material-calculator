@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {materialNameCandidates, materialNameMatches, readMaterialName} from '../dist/material-name-ocr.js';
+import {combineMaterialNames, materialNameCandidates, materialNameMatches, readMaterialName} from '../dist/material-name-ocr.js';
+import {matchMaterialIcon} from '../dist/atlas-material-icons.js';
 import {isSkillMaterial} from '../dist/material-core.js';
 import {atlasFaceCollectionNo, classifyFaceFilename} from '../dist/workflow-data.js';
 
@@ -54,6 +55,19 @@ test('material scope follows Atlas usage and keeps pieces and monuments', () => 
   assert.ok(allows('セイバーモニュメント', 'tdLvUp', ['ascension']));
   assert.equal(allows('新星のトーチ', 'skillLvUp', []), false);
   assert.equal(allows('聖杯', 'tdLvUp', []), false);
+});
+
+test('an exact OCR name can resolve close icon candidates without promoting a disagreement', () => {
+  const feature = value => ({hash:'0'.repeat(64), rgb:Array(192).fill(value)});
+  const visual = matchMaterialIcon(feature(70), [
+    {id:'6001', feature:feature(69)}, {id:'6002', feature:feature(72)}, {id:'6103', feature:feature(160)},
+  ]);
+  assert.deepEqual(visual, {id:'', candidates:['6001','6002']});
+  assert.deepEqual(combineMaterialNames(visual.candidates, {ids:['6002'], exact:true}),
+    {id:'6002', candidates:['6002','6001']});
+  assert.equal(combineMaterialNames(visual.candidates, {ids:['6103'], exact:true}).id, '');
+  assert.equal(combineMaterialNames(visual.candidates, {ids:['6001'], exact:false}).id, '');
+  assert.equal(combineMaterialNames(visual.candidates, {ids:['6001','6002'], exact:true}).id, '');
 });
 
 test('Atlas face names resolve an ascension icon to a unique Japanese collection number', () => {

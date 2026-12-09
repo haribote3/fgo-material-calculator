@@ -175,6 +175,21 @@ function isolatedAppendDash(outline: Outline, x: number, y: number) {
   return false;
 }
 
+function pairedAppendDash(outline: Outline, x: number, y: number) {
+  const white = (dx: number, dy: number) => point(outline, outline.white, x + dx, y + dy);
+  for (const dy of [-1, 0, 1]) for (const start of [-2, -1, 0]) {
+    const end = start + 5;
+    if (white(start - 1, dy) || white(start - 1, dy + 1) || white(end, dy) || white(end, dy + 1)) continue;
+    let stroke = 0, clear = 0;
+    for (let dx = start; dx < end; dx++) {
+      stroke += white(dx, dy) && white(dx, dy + 1);
+      if (!white(dx, dy - 1) && !white(dx, dy + 2)) clear++;
+    }
+    if (stroke === 5 && clear >= 3) return true;
+  }
+  return false;
+}
+
 function visibleAppendOne(outline: Outline, x: number, y: number) {
   const ink = (dx: number, dy: number) => point(outline, outline.gold, x + dx, y + dy);
   return [0, 1].some(stem => {
@@ -298,7 +313,8 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     const level = levels[missing], match = distances[missing], x = positions[missing];
     // Nearby slots establish the baseline. Check the missing glyph itself before retaining a match.
     if (read.every(value => value === null || value === level)) {
-      if (level === 0 && match <= .86 && isolatedAppendDash(outline, x, y)) read[missing] = 0;
+      if (level === 0 && (match <= .86 && isolatedAppendDash(outline, x, y) ||
+          match <= .72 && pairedAppendDash(outline, x, y))) read[missing] = 0;
       if (level === 1 && match <= .53 && visibleAppendOne(outline, x, y) &&
           goldLevels.every(rival => rival === 1 || rankedDistance(rival, x, y) >= match + .09)) read[missing] = 1;
     }

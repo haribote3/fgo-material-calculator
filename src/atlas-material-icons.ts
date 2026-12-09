@@ -5,6 +5,7 @@ import type { NamedEntry } from './workflow-data.js';
 const inventoryTypes = new Set(['stone', 'mana', 'stoneFragments', 'anonymous', 'rarePri', 'purePri',
   'revivalItem', 'apRecover', 'apAdd', 'tradeAp', 'gachaTicket', 'purePriShopReset', 'tdLvUp']);
 type MaterialIcon = { id: string; feature: Feature };
+export type MaterialIconMatch = { id: string; candidates: string[] };
 
 export function materialIconFeature(image: HTMLCanvasElement | ImageBitmap, atlas = false) {
   const canvas = document.createElement('canvas');
@@ -60,13 +61,15 @@ export async function loadMaterialIcons(entries: NamedEntry[]) {
   return references;
 }
 
-export function matchMaterialIcon(feature: Feature, references: Awaited<ReturnType<typeof loadMaterialIcons>>) {
+export function matchMaterialIcon(feature: Feature, references: MaterialIcon[]): MaterialIconMatch {
   const matches = references.map(ref => {
     const {hashDistance, colorDistance} = featureDistances(feature, ref.feature);
     return {id: ref.id, distance: .15 * hashDistance / 63 + .85 * colorDistance};
   }).sort((a, b) => a.distance - b.distance || Number(a.id) - Number(b.id));
   const [first, second] = matches;
-  if (first && first.distance <= .115 && (second?.distance ?? Infinity) - first.distance >= .008)
-    return first.id;
-  return '';
+  if (!first) return {id: '', candidates: []};
+  const reliable = first.distance <= .115 && (second?.distance ?? Infinity) - first.distance >= .008;
+  const candidates = matches.filter(match => match.distance <= .16 && match.distance - first.distance <= .018)
+    .slice(0, 3).map(match => match.id);
+  return {id: reliable ? first.id : '', candidates};
 }

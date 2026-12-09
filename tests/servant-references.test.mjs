@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {emptyLearning, suggestReading, suggestServantIdentity} from '../dist/workflow-images.js';
+import {runReviewWork} from '../dist/review-work.js';
 import {
   atlasPortraitRegion, emptyServantReferences, exchangePortraitRegions, portraitRegion, rankServantReferences,
   ATLAS_PILOT_VARIANT_PREFIX, FACE_VARIANT_PREFIX, mergeServantReferences, registerServantReference, suggestServant,
@@ -116,9 +117,26 @@ test('the Atlas gallery allows unambiguous matches in calculations and preserves
   const portrait = {centered:detailed, legacy:detailed};
   const pack = {...emptyServantReferences(), centered: [ref('5', ATLAS_PILOT_VARIANT_PREFIX+'5', detailed)]};
   assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:['5'], suggestedCode:'5'});
-  assert.deepEqual(suggestServant(portrait, pack, true), {id:'', candidates:['5']});
+  assert.deepEqual(suggestServant(portrait, pack, true), {id:'', candidates:['5'], atlasNear:'5'});
   pack.centered.push(ref('7', ATLAS_PILOT_VARIANT_PREFIX+'7', detailed));
-  assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:[]});
+  assert.deepEqual(suggestServant(portrait, pack), {id:'', candidates:[], atlasNear:'5'});
   pack.centered.push(ref('8', 'confirmed-screenshot', detailed));
   assert.deepEqual(suggestServant(portrait, pack), {id:'8', candidates:['8']});
+});
+
+test('a class mark needs two distinct confident servants before it can resolve a tied face match', () => {
+  const detailed = base => ({...feature(0, base), rgb:Array.from({length:192}, (_, i) => base + (i % 24 < 12 ? 0 : 25))});
+  const atlasFaces = [15, 78, 142, 152].map((value, i) => ref(String(i + 1), ATLAS_PILOT_VARIANT_PREFIX + i, detailed(value)));
+  const emblem = feature(8, 104);
+  const run = values => runReviewWork({
+    learning: emptyLearning(), verified: emptyLearning(), edits: [], servantNamesOnly: true, atlasFaces,
+    atlasClasses: {'1':'剣','2':'剣','3':'剣','4':'弓'},
+    pending:values.map(value => ({
+      screen:'normal', code:'', verified:false, portrait:{centered:detailed(value), legacy:detailed(value), classEmblem:emblem,
+        iconRegions:[detailed(value), detailed(value + 1), detailed(value)]},
+    })),
+  }).pending.at(-1);
+  assert.equal(run([15, 15, 146]).suggestedCode, undefined);
+  assert.equal(run([15, 78, 146]).suggestedCode, '3');
+  assert.equal(run([15, 78, 148]).suggestedCode, undefined);
 });

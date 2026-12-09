@@ -6,7 +6,7 @@ import { emptyLearning, faceIconReference, inspectScreenshot, loadLearning, merg
 import { reviewInWorker, smallReading } from './review-work.js';
 import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
-import { materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
+import { combineMaterialNames, materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import { atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
 import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
 import type { Reference } from './recognition-core.js';
@@ -71,6 +71,7 @@ let scopeChoice: SkillScope | 'auto' = 'auto', savedScope: SkillScope | undefine
 let reviewEpoch = 0, backgroundReview = Promise.resolve(), reviewScheduled = false;
 let servantRefreshPending = false, servantRefreshRunning = false;
 let atlasFaces: Reference[] = [], atlasPeople: NamedEntry[] = [];
+let atlasClasses: Record<string, string> = {};
 let atlasFaceRequest: AbortController | undefined, atlasFacesStarted = false, atlasFacesPartial = false;
 const pendingEdits = new Map<string, Reading>();
 let learning = emptyLearning(), plan: Plan = emptyPlan(), result: Result | null = null;
@@ -140,7 +141,7 @@ function queueReviewEdit(row: Reading) {
         (!reading.code || (reading.screen === 'items' ? reading.count === null : reading.values.some(value => value === null))));
       const output = await reviewInWorker({
         learning, verified: verifiedLearning, edits, pending: rows.map(smallReading),
-        atlasFaces: edits.some(row => row.screen !== 'items') ? atlasFaces : undefined, atlasFacesPartial,
+        atlasFaces: edits.some(row => row.screen !== 'items') ? atlasFaces : undefined, atlasFacesPartial, atlasClasses,
       });
       if (epoch !== reviewEpoch) continue;
       learning = output.learning;
@@ -187,7 +188,7 @@ async function refreshLoadedServantNames() {
     if (!rows.length) return;
     const snapshot = rows.map(smallReading);
     const {pending} = await reviewInWorker({
-      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true, atlasFaces, atlasFacesPartial,
+      learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true, atlasFaces, atlasFacesPartial, atlasClasses,
     });
     if (epoch !== reviewEpoch) return;
     let changed = false;
@@ -238,6 +239,7 @@ async function loadAtlasFaces() {
       if (request.signal.aborted) return;
       if (directory?.length) {
         atlasPeople = directory;
+        atlasClasses = Object.fromEntries(directory.flatMap(entry => entry.classLabel ? [[entry.id, entry.classLabel]] : []));
         for (const entry of directory) {
           if (people.has(entry.id)) continue;
           people.set(entry.id, entry.name);
@@ -454,7 +456,7 @@ function showReview() {
 
 let materialOcrRunning = false;
 let materialIcons: ReturnType<typeof loadMaterialIcons> | undefined;
-let materialIconPass: Promise<void> | undefined;
+let materialAutoPass: Promise<void> | undefined;
 const namesChecked = new WeakSet<Reading>();
 const ignoredItems = new WeakSet<Reading>();
 type ItemReading = Extract<Reading, {screen: 'items'}>;
@@ -481,46 +483,62 @@ async function readItemNames() {
   try {
     status('素材名の読み取りを準備中…');
     const directory = loadDirectory(true);
-    const iconPass = directory.then(async entries => {
+    const iconCandidates = new Map<ItemReading, string[]>();
+    const skillIds = (ids: string[]) => ids.filter(id => isSkillMaterial(itemDirectory.get(id)!));
+    const markName = (row: ItemReading, id: string) => {
+      if (isSkillMaterial(itemDirectory.get(id)!)) row.suggestedCode = id;
+      else ignoredItems.add(row);
+    };
+    const scanText = async (rows: ItemReading[], entries: NamedEntry[]) => {
+      if (!rows.length) return;
+      const matchText = materialNameMatches(entries);
+      worker ??= await startMaterialNameOcr();
+      for (const [i, row] of rows.entries()) {
+        if (row.verified || recognizedCode(row)) continue;
+        status(`素材名を読み取り中 ${i + 1} / ${rows.length}`);
+        const text = await readMaterialName(worker, row.namePreview!, matchText, row.icon);
+        namesChecked.add(row);
+        if (!row.verified && !recognizedCode(row)) {
+          const visual = iconCandidates.get(row) ?? [];
+          const {id, candidates} = combineMaterialNames(visual, text);
+          row.materialCandidateIds = skillIds(candidates);
+          if (id) markName(row, id);
+          else if (text.exact && text.ids.length && !skillIds(text.ids).length && !skillIds(visual).length)
+            ignoredItems.add(row);
+        }
+        if (view === 'review' && reviewKind === 'items' && (i === 0 || (i + 1) % 4 === 0)) renderReview();
+      }
+    };
+    const needsText = (row: ItemReading) => !!row.namePreview && !recognizedCode(row) && !namesChecked.has(row);
+    const autoPass = directory.then(async entries => {
       if (!pending.some(row => row.atlasIcon)) return;
       status('Atlas Academyの素材アイコンを照合中…');
       materialIcons ??= loadMaterialIcons(entries);
       const references = await materialIcons;
+      if (!references.length) materialIcons = undefined;
       for (const row of pending) {
         if (row.verified || recognizedCode(row) || !row.atlasIcon) continue;
-        const id = matchMaterialIcon(row.atlasIcon, references);
+        const {id, candidates} = matchMaterialIcon(row.atlasIcon, references);
         if (id || !row.namePreview) namesChecked.add(row);
-        if (id) {
-          if (isSkillMaterial(itemDirectory.get(id)!)) row.suggestedCode = id;
-          else ignoredItems.add(row);
+        if (id) markName(row, id);
+        else if (candidates.length) {
+          iconCandidates.set(row, candidates);
+          row.materialCandidateIds = skillIds(candidates);
         }
       }
       if (view === 'review' && reviewKind === 'items') renderReview();
+      await scanText(pending.filter(row => needsText(row) && iconCandidates.has(row)), entries);
     });
-    materialIconPass = iconPass;
-    await iconPass;
-    materialIconPass = undefined;
-    const matchName = materialNameMatches(await directory);
-    const needsText = pending.filter(row => row.namePreview && !recognizedCode(row) && !namesChecked.has(row));
-    if (!needsText.length) { status(''); return; }
-    worker = await startMaterialNameOcr();
-    for (const [i, row] of needsText.entries()) {
-      if (row.verified || recognizedCode(row)) continue;
-      status(`素材名を読み取り中 ${i + 1} / ${needsText.length}`);
-      const {ids, exact} = await readMaterialName(worker, row.namePreview!, matchName, row.icon);
-      namesChecked.add(row);
-      if (!row.verified && !recognizedCode(row)) {
-        row.materialCandidateIds = ids.filter(code => isSkillMaterial(itemDirectory.get(code)!));
-        if (exact && ids.length && !row.materialCandidateIds.length) ignoredItems.add(row);
-      }
-      if (view === 'review' && reviewKind === 'items' && (i === 0 || (i + 1) % 4 === 0)) renderReview();
-    }
+    materialAutoPass = autoPass;
+    await autoPass;
+    materialAutoPass = undefined;
+    await scanText(pending.filter(needsText), await directory);
     status('');
   } catch {
     failed = true;
     status('素材名を読み取れませんでした。候補一覧から選べます。', true);
   } finally {
-    materialIconPass = undefined;
+    materialAutoPass = undefined;
     if (worker) await worker.terminate().catch(() => {});
     materialOcrRunning = false;
     if (view === 'review' && reviewKind === 'items') renderReview();
@@ -880,11 +898,11 @@ function applyScreenshots() {
 async function runCalculation(fromReview = false) {
   if (!ready || calculating)
     return;
-  if (materialIconPass) {
+  if (materialAutoPass) {
     calculating = true;
     const status = fromReview ? 'reviewStatus' : 'calculationStatus';
-    setStatus(status, '素材アイコンの照合を待っています…');
-    await materialIconPass.catch(() => {});
+    setStatus(status, '素材名の照合を待っています…');
+    await materialAutoPass.catch(() => {});
     calculating = false;
     setStatus(status, '');
     if (view === 'review') renderReview();

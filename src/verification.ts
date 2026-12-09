@@ -1,7 +1,8 @@
 import { downloadJson, imageDigest } from './local-references.js';
 import { isId } from './recognition-core.js';
 import { emptyServantReferences, validateServantReferences } from './servant-references.js';
-import { materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
+import { combineMaterialNames, materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
+import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
 import { AtlasData, readWorkflow } from './workflow-data.js';
 import { emptyLearning, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Learning } from './workflow-images.js';
 import { applyVerifiedLearning, learnVerifiedCapture, parseRecognitionExamples, readVerifiedLearning } from './verification-learning.js';
@@ -75,11 +76,12 @@ function* observations(): Generator<Observation> {
       for (const row of capture.rows) {
         if (!row.bounds) continue;
         const ids = row.screen === 'items' ? row.materialCandidateIds : row.candidateIds;
-        const candidates = [...new Set([...(row.code ? [row.code] : []), ...(ids ?? [])])].slice(0, 3);
+        const name = row.code || row.suggestedCode || null;
+        const candidates = [...new Set([...(name ? [name] : []), ...(ids ?? [])])].slice(0, 3);
         const base = {bounds: row.bounds, candidates};
         cards.push(row.screen === 'items'
-          ? {...base, item: row.code || null, count: row.count ?? row.countCandidate ?? null}
-          : {...base, servant: row.code || null, levels: row.readLevels ?? row.values});
+          ? {...base, item: name, count: row.count ?? row.countCandidate ?? null}
+          : {...base, servant: name, levels: row.readLevels ?? row.values});
       }
     }
     yield {sha: capture.sha, screen, forced: forced !== null, cards};
@@ -180,7 +182,7 @@ function quantityInputValue(text: string): number | null | undefined {
 const levelText = (value: SkillLevel | null) => value === 0 ? '－' : String(value ?? '');
 const normalizeName = (value: string) => value.normalize('NFKC').trim();
 const candidateId = (row: Capture['rows'][number]) =>
-  (row.code || (row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0])) ?? null;
+  (row.code || row.suggestedCode || (row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0])) ?? null;
 
 function updateCandidateStatus() {
   const host = el('auditCandidateStatus');
@@ -567,11 +569,12 @@ async function suggestNames() {
 type ItemRow = Extract<Capture['rows'][number], {screen: 'items'}>;
 const scannedMaterialNames = new WeakSet<ItemRow>();
 let materialScanRunning = false;
+let materialIconReferences: ReturnType<typeof loadMaterialIcons> | undefined;
 async function readMaterialNames() {
   const rows = [...trials.values()].flatMap(({capture}) =>
     capture.rows.filter((row): row is ItemRow => row.screen === 'items'));
   if (!rows.length || materialScanRunning) return;
-  const pending = rows.filter(row => row.namePreview && !row.code && !scannedMaterialNames.has(row));
+  const pending = rows.filter(row => (row.namePreview || row.atlasIcon) && !row.code && !scannedMaterialNames.has(row));
   if (materialNames.size && !pending.length) return;
   const indicator = el('auditMaterialStatus');
   const inform = (text: string) => {
@@ -597,18 +600,39 @@ async function readMaterialNames() {
     el('auditMaterials').replaceChildren(...[...materialChoiceLabels.values()].map(label => new Option(label, label)));
     refreshNames();
     if (pending.length) {
+      const redrawName = (row: ItemRow) => {
+        if (!visibleNames.has(row)) return;
+        visibleNames.get(row)?.();
+        updateCandidateStatus();
+      };
+      if (pending.some(row => row.atlasIcon)) {
+        inform('素材アイコンを照合しています…');
+        materialIconReferences ??= loadMaterialIcons(items);
+        const icons = await materialIconReferences;
+        if (!icons.length) materialIconReferences = undefined;
+        for (const row of pending) {
+          if (!row.atlasIcon) continue;
+          const {id, candidates} = matchMaterialIcon(row.atlasIcon, icons);
+          if (!id && !candidates.length) continue;
+          row.materialCandidateIds = candidates;
+          row.suggestedCode = id || undefined;
+          redrawName(row);
+        }
+      }
       const matchName = materialNameMatches(items);
       inform('画像から素材名を読み取っています…');
-      worker = await startMaterialNameOcr();
       while (pending.length) {
         const firstVisible = pending.findIndex(row => row.sha === selected.value);
         const [row] = pending.splice(Math.max(0, firstVisible), 1);
-        row.materialCandidateIds = (await readMaterialName(worker, row.namePreview!, matchName, row.icon)).ids;
-        scannedMaterialNames.add(row);
-        if (visibleNames.has(row)) {
-          visibleNames.get(row)?.();
-          updateCandidateStatus();
+        if (!row.suggestedCode && row.namePreview) {
+          worker ??= await startMaterialNameOcr();
+          const text = await readMaterialName(worker, row.namePreview, matchName, row.icon);
+          const {id, candidates} = combineMaterialNames(row.materialCandidateIds ?? [], text);
+          row.suggestedCode = id || undefined;
+          row.materialCandidateIds = candidates;
         }
+        scannedMaterialNames.add(row);
+        redrawName(row);
       }
     }
     inform('');

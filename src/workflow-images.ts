@@ -37,6 +37,8 @@ export type Reading = {
   screen: SkillScreen;
   portrait?: PortraitFeatures;
   candidateIds?: string[];
+  atlasAnchor?: string;
+  atlasNear?: string;
   outline?: Outline;
   outlineScreen?: SkillScreen;
   readLevels?: (SkillLevel | null)[];
@@ -374,12 +376,16 @@ export function suggestServantIdentity(row: Reading, pack: Learning, partialAtla
   if (known) {
     row.code = known;
     row.suggestedCode = undefined;
+    row.atlasAnchor = undefined;
+    row.atlasNear = undefined;
     row.candidateIds = [known];
     return;
   }
-  const {id, candidates, suggestedCode} = suggestServant(row.portrait, savedServantReferences(pack), partialAtlas);
+  const {id, candidates, suggestedCode, atlasAnchor, atlasNear} = suggestServant(row.portrait, savedServantReferences(pack), partialAtlas);
   row.code = id;
   row.suggestedCode = suggestedCode;
+  row.atlasAnchor = atlasAnchor;
+  row.atlasNear = atlasNear;
   row.candidateIds = candidates;
 }
 
@@ -509,6 +515,10 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
         const feature = (rect: Rect) => localImageFeature(crop(ctx.canvas, rect));
         const portrait: PortraitFeatures = {centered: feature(portraitRegion(card)), legacy: feature(regions.portrait)};
         portrait.exchange = exchangePortraitRegions(card).map(feature);
+        portrait.classEmblem = feature({
+          x: card.x + Math.round(card.w * .055), y: card.y + Math.round(card.h * .04),
+          w: Math.round(card.w * .18), h: Math.round(card.h * .18),
+        });
         // Portraits are framed differently in standalone icons and cards with a level banner.
         const iconCrops = [
           [.13, .16, .74, .28], [.13, .23, .74, .28], [.13, .30, .74, .28],

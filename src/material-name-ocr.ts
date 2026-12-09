@@ -67,6 +67,15 @@ export function materialNameCandidates(entries: NamedEntry[]) {
   return (...args: Parameters<typeof match>) => match(...args).ids;
 }
 
+export function combineMaterialNames(iconCandidates: readonly string[], reading: {ids: string[]; exact: boolean}) {
+  const [textId] = reading.ids;
+  // An approximate text match may include a correction inferred from the icon color.
+  // Only a unique exact name can independently confirm a close icon candidate.
+  const id = reading.exact && reading.ids.length === 1 && iconCandidates.includes(textId) ? textId : '';
+  const candidates = [...new Set([...reading.ids, ...iconCandidates])].slice(0, 3);
+  return {id, candidates};
+}
+
 export async function readMaterialName(worker: Awaited<ReturnType<typeof startMaterialNameOcr>>, preview: string,
   match: ReturnType<typeof materialNameMatches>, icon?: Feature) {
   const {data} = await worker.recognize(preview);

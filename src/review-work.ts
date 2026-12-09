@@ -1,5 +1,6 @@
 import { learnRow, mergeLearning, suggestReading, suggestServantIdentity, type Learning, type Reading } from './workflow-images.js';
-import { ATLAS_PILOT_VARIANT_PREFIX } from './servant-references.js';
+import { ATLAS_PILOT_VARIANT_PREFIX, rankAtlasFaces } from './servant-references.js';
+import { matchClassEmblem, type ClassEmblem } from './servant-class.js';
 import type { Reference } from './recognition-core.js';
 
 export type ReviewWork = {
@@ -10,6 +11,7 @@ export type ReviewWork = {
   servantNamesOnly?: boolean;
   atlasFaces?: Reference[];
   atlasFacesPartial?: boolean;
+  atlasClasses?: Record<string, string>;
 };
 
 export function smallReading(row: Reading): Reading {
@@ -18,7 +20,46 @@ export function smallReading(row: Reading): Reading {
     : { ...row, preview: '', levelPreview: undefined, portraitPreview: undefined };
 }
 
-export function runReviewWork({learning, verified, edits, pending, servantNamesOnly, atlasFaces, atlasFacesPartial}: ReviewWork) {
+function refineByClass(rows: Reading[], faces: Reference[], classes: Record<string, string>) {
+  const emblems = new Map<string, ClassEmblem[]>();
+  for (const row of rows) {
+    if (row.screen === 'items' || row.verified || !row.atlasAnchor || !row.portrait?.classEmblem) continue;
+    const classLabel = classes[row.atlasAnchor];
+    if (!classLabel) continue;
+    const group = emblems.get(row.screen) ?? [];
+    group.push({id: row.atlasAnchor, classLabel, feature: row.portrait.classEmblem});
+    emblems.set(row.screen, group);
+  }
+  const facesByClass = new Map<string, Reference[]>();
+  for (const face of faces) {
+    const classLabel = classes[face.id];
+    if (!classLabel) continue;
+    const group = facesByClass.get(classLabel) ?? [];
+    group.push(face);
+    facesByClass.set(classLabel, group);
+  }
+  for (const row of rows) {
+    if (row.screen === 'items' || row.verified || row.code || row.atlasAnchor || !row.portrait?.classEmblem) continue;
+    const classLabel = matchClassEmblem(row.portrait.classEmblem, emblems.get(row.screen) ?? []);
+    if (!classLabel) continue;
+    if (row.suggestedCode) {
+      if (classes[row.suggestedCode] && classes[row.suggestedCode] !== classLabel) row.suggestedCode = undefined;
+    } else if (!row.candidateIds?.length && row.atlasNear && classes[row.atlasNear] === classLabel) {
+      const [best, next] = rankAtlasFaces(row.portrait, facesByClass.get(classLabel) ?? []);
+      if (best?.id !== row.atlasNear || (next?.distance ?? Infinity) - best.distance < .04) continue;
+      // The first and last crops cover nearly the same part of the face.
+      const alternateCrops = row.portrait.iconRegions?.slice(1, -1) ?? [];
+      const supported = alternateCrops.some(crop => rankAtlasFaces({centered: crop, legacy: crop}, faces)
+        .slice(0, 2).some(candidate => candidate.id === best.id));
+      if (supported) {
+        row.suggestedCode = best.id;
+        row.candidateIds = [best.id];
+      }
+    }
+  }
+}
+
+export function runReviewWork({learning, verified, edits, pending, servantNamesOnly, atlasFaces, atlasFacesPartial, atlasClasses}: ReviewWork) {
   for (const edit of edits) learnRow(edit, learning);
   const references = mergeLearning(verified, learning);
   if (atlasFaces?.length) {
@@ -39,6 +80,7 @@ export function runReviewWork({learning, verified, edits, pending, servantNamesO
       suggestServantIdentity(row, references, partial);
     }
   }
+  if (atlasFaces?.length && atlasClasses && !partial) refineByClass(pending, atlasFaces, atlasClasses);
   return {learning, pending};
 }
 
