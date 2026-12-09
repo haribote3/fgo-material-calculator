@@ -106,6 +106,29 @@ test('the same confirmed image and crop restore a locally recorded servant or ma
   assert.equal(changed.code,'');
 });
 
+test('correcting a material does not replace an existing name or count on another card', () => {
+  const pack = emptyLearning();
+  pack.counts.templates = [...'0123456789,'].map((char, index) => ({
+    char, width: char === ',' ? 4 : 10, height: char === ',' ? 7 : 20,
+    pixels: Array.from({length:240}, (_, i) => Number(i % 11 === index)), sourceSha256: hash,
+  }));
+  const glyph = {...pack.counts.templates[2], x: 8, y: 3};
+  const base = {screen:'items', sha:hash, source:'items.png', column:0, preview:'', values:[], icon:close, verified:false};
+  const read = runReviewWork({learning:pack, verified:emptyLearning(), edits:[
+    {...base, key:`${hash}:0:0`, row:0, code:'6106', count:null, verified:true},
+  ], pending:[
+    {...base, key:`${hash}:1:0`, row:1, code:'', suggestedCode:'6104', count:9, numberOptions:[[glyph],[glyph]]},
+    {...base, key:`${hash}:2:0`, row:2, code:'', count:null, numberOptions:[[glyph],[glyph]]},
+  ]});
+  const [known, unknown] = read.pending;
+  assert.equal(known.code, '');
+  assert.equal(known.suggestedCode, '6104');
+  assert.equal(known.count, 9);
+  assert.equal(unknown.code, '');
+  assert.deepEqual(unknown.materialCandidateIds, ['6106']);
+  assert.equal(unknown.count, 2);
+});
+
 test('reference import keeps local corrections and older-format portraits as suggestions', () => {
   const local = {...emptyServantReferences(), centered:[ref('268','original',close)]};
   const incoming = {...emptyServantReferences(),

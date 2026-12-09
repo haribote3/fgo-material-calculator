@@ -172,9 +172,12 @@ function queueReviewEdit(row: Reading) {
         target.count = reading.count;
         target.values = reading.values;
         if (target.screen === 'items' && reading.screen === 'items') {
+          const candidates = mergeItemCandidates(target.materialCandidateIds, reading.materialCandidateIds);
           changed ||= target.countCandidate !== reading.countCandidate;
+          changed ||= candidates.join() !== (target.materialCandidateIds ?? []).join();
           target.countCandidate = reading.countCandidate;
           target.glyphs = reading.glyphs;
+          target.materialCandidateIds = candidates;
         } else if (target.screen !== 'items' && reading.screen !== 'items') {
           if (!target.nameVerified) {
             changed ||= target.suggestedCode !== reading.suggestedCode ||
@@ -512,6 +515,9 @@ let materialScan: Promise<void> | undefined;
 const namesChecked = new WeakSet<Reading>();
 const ignoredItems = new WeakSet<Reading>();
 type ItemReading = Extract<Reading, {screen: 'items'}>;
+function mergeItemCandidates(primary: readonly string[] = [], secondary: readonly string[] = []) {
+  return [...new Set([...primary, ...secondary])].slice(0, 3);
+}
 function acceptedMaterial(row: ItemReading) {
   const item = itemDirectory.get(recognizedCode(row));
   return item ? isInventoryReviewItem(item) : !ignoredItems.has(row);
@@ -541,7 +547,10 @@ async function scanItemNames(pending: ItemReading[]) {
     status('素材名の読み取りを準備中…');
     const directory = loadDirectory(true);
     const iconCandidates = new Map<ItemReading, string[]>();
-    const reviewIds = (ids: string[]) => ids.filter(id => isInventoryReviewItem(itemDirectory.get(id)!));
+    const reviewIds = (ids: string[]) => ids.filter(id => {
+      const entry = itemDirectory.get(id);
+      return entry && isInventoryReviewItem(entry);
+    });
     const markName = (row: ItemReading, id: string) => {
       if (isInventoryReviewItem(itemDirectory.get(id)!)) row.suggestedCode = id;
       else ignoredItems.add(row);
@@ -559,7 +568,7 @@ async function scanItemNames(pending: ItemReading[]) {
         namesChecked.add(row);
         if (!row.verified && !recognizedCode(row)) {
           const {id, candidates} = combineMaterialNames(visual, text);
-          row.materialCandidateIds = reviewIds(candidates);
+          row.materialCandidateIds = mergeItemCandidates(reviewIds(candidates), reviewIds(row.materialCandidateIds ?? []));
           if (id) markName(row, id);
           else if (text.exact && text.ids.length && !reviewIds(text.ids).length && !reviewIds(visual).length)
             ignoredItems.add(row);
@@ -581,7 +590,7 @@ async function scanItemNames(pending: ItemReading[]) {
         if (id) markName(row, id);
         else if (candidates.length) {
           iconCandidates.set(row, candidates);
-          row.materialCandidateIds = reviewIds(candidates);
+          row.materialCandidateIds = mergeItemCandidates(reviewIds(candidates), reviewIds(row.materialCandidateIds ?? []));
         }
       }
       refreshReviewIndicators('items');

@@ -226,7 +226,7 @@ function itemNamePreview(source: ImageBitmap, rect: Rect) {
   padded.drawImage(image, left, top, right - left, bottom - top, 12, 12, right - left, bottom - top);
   return padded.canvas.toDataURL('image/png');
 }
-function itemMatch(query: Feature, references: Reference[]) {
+function itemCandidate(query: Feature, references: Reference[]) {
   const scores = new Map<string, number>();
   for (const ref of references) {
     const { hashDistance, colorDistance } = featureDistances(query, ref.feature);
@@ -502,22 +502,28 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
   if (row.verified)
     return;
   if (row.screen === 'items' && row.icon) {
-    row.code ||= confirmedReference(row, row.icon, pack.items) || itemMatch(row.icon, pack.items);
-    if (suggestStockCount(row, row.numberOptions ?? [], pack.counts) && row.count === null && row.enlargedNumberOptions?.length) {
+    row.code ||= confirmedReference(row, row.icon, pack.items);
+    if (!row.code && !row.suggestedCode) {
+      const candidate = itemCandidate(row.icon, pack.items);
+      if (candidate)
+        row.materialCandidateIds = [...new Set([...(row.materialCandidateIds ?? []), candidate])].slice(0, 3);
+    }
+    // A correction on another card should only fill gaps in this card.
+    if (row.count !== null) return;
+    const templates = pack.counts;
+    if (templates.templates.length && templateCoverage(templates).length) {
+      // A few new glyphs must not replace the known-good baseline for other numbers.
+      suggestStockReading(row, emptyTemplates());
+      if (row.count !== null) return;
       const {countCandidate, glyphs} = row;
-      suggestStockCount(row, row.enlargedNumberOptions, pack.counts);
+      suggestStockReading(row, templates);
       if (countCandidate !== undefined && countCandidate !== row.countCandidate) {
         row.count = null;
         row.countCandidate = countCandidate;
         row.glyphs = glyphs;
       }
-      if (row.countCandidate === undefined) {
-        const shared = sharedStockCandidate(row.numberOptions ?? [], row.enlargedNumberOptions, pack.counts);
-        if (shared) {
-          row.countCandidate = shared.value;
-          row.glyphs = shared.glyphs;
-        }
-      }
+    } else {
+      suggestStockReading(row, templates);
     }
   }
   else if (row.screen !== 'items' && row.portrait) {
@@ -540,6 +546,25 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
       row.readLevels?.[i] ?? value ?? (preferExchange ? alternate[i] : primary[i]) ?? null);
     row.values = row.readLevels.map(candidate => mode === 'normal' && candidate === 0 ? 1 : candidate);
     suggestServantIdentity(row, pack, partialAtlas);
+  }
+}
+
+function suggestStockReading(row: Extract<Reading, {screen: 'items'}>, templates: TemplatePack) {
+  const original = row.numberOptions ?? [];
+  if (!suggestStockCount(row, original, templates) || row.count !== null || !row.enlargedNumberOptions?.length) return;
+  const {countCandidate, glyphs} = row;
+  suggestStockCount(row, row.enlargedNumberOptions, templates);
+  if (countCandidate !== undefined && countCandidate !== row.countCandidate) {
+    row.count = null;
+    row.countCandidate = countCandidate;
+    row.glyphs = glyphs;
+  }
+  if (row.countCandidate === undefined) {
+    const shared = sharedStockCandidate(original, row.enlargedNumberOptions, templates);
+    if (shared) {
+      row.countCandidate = shared.value;
+      row.glyphs = shared.glyphs;
+    }
   }
 }
 
