@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  addOutlineExamples, emptyOutlinePack, trainOutlinedRow, suggestOutlinedRow,
+  addOutlineExamples, emptyOutlinePack, hasNormalNineTail, trainOutlinedRow, suggestOutlinedRow,
   validateOutlinePack, outlinedPixels, emptyOutlineCoins, suggestOutlinedCoins, validateOutlineCoins, addOutlinedCoins, trainOutlinedCoins,
 } from '../dist/outlined-numbers.js';
 
@@ -90,6 +90,24 @@ test('verification rechecks only the ambiguous normal digit and offers both leve
   assert.deepEqual(suggestOutlinedRow(source, 'normal', examples, {...check, recheck:true}), [0, null, 10]);
   assert.deepEqual(uncertain, [[1, [6, 8]]]);
   assert.equal(new Set(crops.map(point => point.join(','))).size, 5);
+});
+
+test('the extra normal nine check needs a clear lower-right stroke at both color thresholds', () => {
+  const width = 33, height = 39;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const glyph = {data, width, height};
+  const fill = (left, top, right, bottom, color) => {
+    for (let y = top; y < bottom; y++) for (let x = left; x < right; x++)
+      data.set(color, (y * width + x) * 4);
+  };
+  fill(13, 10, 24, 13, [240, 215, 90, 255]);
+  assert.equal(hasNormalNineTail(glyph), false);
+  fill(22, 24, 25, 32, [180, 160, 70, 255]);
+  assert.equal(hasNormalNineTail(glyph), false);
+  fill(22, 24, 25, 32, [245, 220, 98, 255]);
+  assert.equal(hasNormalNineTail(glyph), true);
+  fill(12, 24, 15, 32, [245, 220, 98, 255]);
+  assert.equal(hasNormalNineTail(glyph), false);
 });
 
 test('only bright strokes with a dark outline contribute to the mask', () => {

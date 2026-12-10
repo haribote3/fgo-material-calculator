@@ -2,7 +2,7 @@ import { CONFIG, detectScreenLayout, H, W, type Screen } from './layout-core.js'
 import { addLocalReference, imageDigest, localImageFeature } from './local-references.js';
 import { featureDistances, isId, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
 import { alignedPortraitRegions, atlasPortraitRegion, FACE_VARIANT_PREFIX, emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
-import { addOutlineExamples, emptyOutlinePack, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
+import { addOutlineExamples, emptyOutlinePack, hasNormalNineTail, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
 import { emptyTemplates, extractCountGlyphs, MAX_COUNT_TEMPLATES, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
 import { numberGlyphAlternatives } from './item-number.js';
 import { materialIconFeatures, type MaterialIconFeatures } from './atlas-material-icons.js';
@@ -536,15 +536,18 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     const outline = row.outline;
     const observed = (entry: {value: SkillLevel | null; candidates: SkillLevel[] | null}) =>
       entry.value !== null || entry.candidates !== null;
-    const read = (screen: SkillScreen, recheck = recheckSkillDigits) => {
+    type DigitReading = {value: SkillLevel | null; candidates: SkillLevel[] | null; position?: {x: number; y: number}};
+    const read = (screen: SkillScreen, recheck = recheckSkillDigits): DigitReading[] => {
       const recognize = (templates: OutlinePack['examples']) => {
         const candidates = Array<SkillLevel[] | null>(slotCount[mode]).fill(null);
+        let positions: {x: number; y: number}[] | undefined;
         const levels = suggestOutlinedRow(outline, screen, templates, digitCrop && {
           crop: digitCrop, uncertain: (slot, values) => { candidates[slot] = values; },
           fallbackExamples: fallbackSkillTemplates(screen),
           recheck,
+          locate: recheckSkillDigits && !recheck ? (xs, y) => { positions = xs.map(x => ({x, y})); } : undefined,
         });
-        return levels.map((value, i) => ({value, candidates: candidates[i]}));
+        return levels.map((value, i) => ({value, candidates: candidates[i], position: positions?.[i]}));
       };
       const levels = recognize(learned);
       const confusable = (level: SkillLevel | null) => level === 5 || level === 6 || level === 8 || level === 9;
@@ -570,13 +573,19 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     const preferExchange = alternate.filter(observed).length > primary.filter(observed).length;
     row.outlineScreen = preferExchange ? 'exchange' : row.screen;
     const detected = preferExchange ? alternate : primary;
+    const eightOrNine = (candidates: SkillLevel[] | null) =>
+      candidates?.length === 2 && candidates.includes(8) && candidates.includes(9);
     if (recheckSkillDigits && digitCrop && row.screen === 'normal' &&
-        detected.some(({value}) => value === 8 || value === 9)) {
+        detected.some(({value, candidates}) => value === 8 || value === 9 || eightOrNine(candidates))) {
       const firstRead = read('normal', false);
-      for (const [i, {value}] of detected.entries()) {
-        const first = firstRead[i].value;
-        if ((first === 8 && value === 9) || (first === 9 && value === 8))
+      for (const [i, {value, candidates}] of detected.entries()) {
+        const {value: first, position} = firstRead[i];
+        if (first === 9 && (value === 8 || eightOrNine(candidates)) && position &&
+            hasNormalNineTail(digitCrop(position.x, position.y))) {
+          detected[i] = {value:9, candidates:null};
+        } else if ((first === 8 && value === 9) || (first === 9 && value === 8)) {
           detected[i] = {value:null, candidates:[8, 9]};
+        }
       }
     }
     if (digitCrop) row.levelCandidates = detected.map(entry => entry.candidates);

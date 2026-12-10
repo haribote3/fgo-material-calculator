@@ -14,6 +14,7 @@ export type SkillDigitCheck = {
   uncertain: (slot: number, levels: SkillLevel[]) => void;
   fallbackExamples?: OutlineExample[];
   recheck?: boolean;
+  locate?: (positions: readonly number[], y: number) => void;
 };
 const closeNormalLevels: Partial<Record<SkillLevel, readonly SkillLevel[]>> = {5: [6], 6: [5, 8], 8: [6, 9], 9: [8]};
 const normalRecheckOffsets = [[0, 0], [-.75, 0], [.75, 0], [0, -.75], [0, .75]] as const;
@@ -280,6 +281,39 @@ function readSkillDigitShape(measurements: ReturnType<typeof measureSkillDigit>,
     (observations[2] === undefined || observations[2] === agreed) ? agreed : undefined;
 }
 
+export function hasNormalNineTail({data, width, height}: ImageData) {
+  if (width !== 33 || height !== 39) return false;
+
+  // The crop is centered on one normal skill digit. Align to the upper stroke
+  // and compare the lower side strokes without treating enclosed areas as loops.
+  function lowerStrokes(minimum: number, minTop: number) {
+    const weight = (x: number, y: number) => {
+      const i = (y * width + x) * 4;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      return r - b >= 45 ? Math.max(0, Math.min(r, g) - minimum) : 0;
+    };
+    let top = 0, weightedX = 0;
+    for (let y = 9; y < 21; y++) for (let x = 8; x < 27; x++) {
+      const ink = weight(x, y);
+      top += ink;
+      weightedX += x * ink;
+    }
+    if (top < minTop) return null;
+    const center = Math.round(weightedX / top);
+    if (center < 13 || center > 23) return null;
+    let left = 0, right = 0;
+    for (let y = 24; y < 32; y++) {
+      for (let x = 8; x < center - 1; x++) left += weight(x, y);
+      for (let x = center + 2; x < 27; x++) right += weight(x, y);
+    }
+    return {left, right};
+  }
+  const strokes = lowerStrokes(130, 900);
+  if (!strokes || strokes.left + strokes.right < 530 || strokes.right <= 1.8 * strokes.left) return false;
+  const bright = lowerStrokes(165, 1);
+  return !!bright && bright.right >= 100 && bright.right >= 1.6 * bright.left;
+}
+
 export function suggestOutlinedRow(source: Outline, layout: SkillLayout, examples: OutlineExample[], check?: SkillDigitCheck) {
   const mode = layout === 'exchange' ? 'append' : layout;
   const recheckNormal = layout === 'normal' && check?.recheck === true;
@@ -383,6 +417,7 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     }
   }
   if (!check) return read;
+  check.locate?.(best!.positions, best!.y);
   const contenders = [...goldLevels];
   for (const level of [6, 8, 9] as const) {
     if (byLevel.has(level)) continue;
