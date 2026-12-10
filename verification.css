@@ -67,9 +67,7 @@
 }
 .audit-cards[data-screen="items"] .audit-card { grid-template-columns: minmax(135px, 230px) minmax(0, 1fr); }
 .audit-card-position { display: flex; flex-wrap: wrap; gap: .2rem .65rem; grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .82rem; font-weight: 650; }
-.audit-card:has(.audit-overview), .audit-cards[data-screen="items"] .audit-card:has(.audit-overview) {
-  grid-template-columns: clamp(142px, 23vw, 228px) minmax(0, 1fr);
-  align-items: center;
+.audit-card:has(.audit-overview) {
   background: var(--surface-low);
   border-radius: 18px;
 }
@@ -91,13 +89,19 @@
   cursor: zoom-in;
 }
 .audit-crop img { width: 100%; height: auto; display: block; }
-.audit-card-previews > .audit-number-source img { max-height: 64px; object-fit: contain; }
 .audit-overview {
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: .25rem .7rem;
+  gap: .5rem .7rem;
   align-items: center;
 }
+.audit-overview-identity, .audit-overview-reading { grid-column: 1; align-items: center; gap: .6rem; }
+.audit-overview-identity { display: flex; }
+.audit-overview-identity .audit-crop { flex: 0 0 60px; width: 60px; }
+.audit-overview-reading { display: flex; }
+.audit-overview-reading .audit-number-source { flex: 0 0 auto; width: clamp(92px, 26vw, 172px); }
+.audit-number-source img { max-height: 64px; object-fit: contain; }
 .audit-overview h3 {
   margin: 0;
   min-width: 0;
@@ -105,7 +109,7 @@
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.audit-values { display: flex; flex-wrap: wrap; gap: .2rem; grid-column: 1; }
+.audit-values { display: flex; flex-wrap: wrap; gap: .2rem; min-width: 0; }
 .audit-values .audit-value {
   min-width: 1.65rem;
   padding: .13rem .3rem;
@@ -180,10 +184,10 @@
   .audit-top-actions button { min-height: 44px; padding-inline: .55rem; font-size: .83rem; }
   .audit-inputs > button { justify-self: start; }
   .audit-card, .audit-cards[data-screen="items"] .audit-card { grid-template-columns: 92px minmax(0, 1fr); gap: .4rem .55rem; }
-  .audit-card:has(.audit-overview), .audit-cards[data-screen="items"] .audit-card:has(.audit-overview) { grid-template-columns: clamp(76px, 26vw, 112px) minmax(0, 1fr); }
   .audit-card-previews:has(.audit-number-source) { grid-template-columns: 1fr; }
-  .audit-card:has(.audit-overview) .audit-card-previews:has(.audit-number-source) .audit-crop:not(.audit-number-source) { width: 45%; }
   .audit-overview { column-gap: .35rem; }
+  .audit-overview-identity, .audit-overview-reading { gap: .45rem; }
+  .audit-overview-identity .audit-crop { flex-basis: 48px; width: 48px; }
   .audit-overview h3 { font-size: .88rem; }
   .audit-values .audit-value { min-width: 1.3rem; padding: .14rem .2rem; font-size: .77rem; }
   .audit-card-actions button { min-width: 3.35rem; min-height: 40px; padding: .3rem .45rem; font-size: .85rem; }

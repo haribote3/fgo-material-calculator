@@ -582,8 +582,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   }
   editor.append(identity);
   const numberPreview = row.screen === 'items' ? row.numberPreview : row.levelPreview;
-  const sources = node('div', '', 'audit-card-previews');
-  sources.append(crop);
+  let numberCrop: HTMLButtonElement | undefined;
   if (numberPreview) {
     const source = node('img');
     source.loading = 'lazy';
@@ -600,8 +599,9 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
       zoom.alt = source.alt;
       el<HTMLDialogElement>('auditZoom').showModal();
     };
-    sources.prepend(enlarge);
+    numberCrop = enlarge;
   }
+  const previews = numberCrop ? [numberCrop, crop] : [crop];
   editor.append(values, rejectLabel);
   function finish(value: CardAnswer) {
     if (!answer || busy) return;
@@ -630,9 +630,9 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     if (!answer || busy || repairDialog.open) return;
     el('auditRepairTitle').textContent = `${screenNames[row.screen]}を修正`;
     el('auditRepairSource').textContent = `${row.source} ／ ${row.row + 1}行 ${row.column + 1}列`;
-    el('auditRepairPreview').replaceChildren(...[...sources.children].map(button => {
+    el('auditRepairPreview').replaceChildren(...previews.map(button => {
       const copy = button.cloneNode(true) as HTMLButtonElement;
-      copy.onclick = (button as HTMLButtonElement).onclick;
+      copy.onclick = button.onclick;
       return copy;
     }));
     el('auditRepairFields').replaceChildren(editor);
@@ -657,7 +657,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   }
   const position = node('p', '', 'audit-card-position');
   position.append(node('span', row.source, 'audit-card-source'), node('span', `${row.row + 1}行 ${row.column + 1}列`));
-  card.append(position, sources);
+  card.append(position);
   if (queued) {
     fix.type = 'button';
     fix.onclick = openRepair;
@@ -672,10 +672,17 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
       actions.append(confirm);
     }
     actions.append(fix);
-    overview.append(overviewName, overviewValues, actions);
+    const overviewIdentity = node('div', '', 'audit-overview-identity');
+    overviewIdentity.append(crop, overviewName);
+    const overviewReading = node('div', '', 'audit-overview-reading');
+    if (numberCrop) overviewReading.append(numberCrop);
+    overviewReading.append(overviewValues);
+    overview.append(overviewIdentity, overviewReading, actions);
     card.append(overview);
   } else {
-    card.append(editor);
+    const sources = node('div', '', 'audit-card-previews');
+    sources.append(...previews);
+    card.append(sources, editor);
   }
   card.append(readout);
   visibleNames.set(row, refreshName);

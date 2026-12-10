@@ -1648,9 +1648,16 @@ try:
         candidate_card=quick.locator('.audit-card')
         for width,height in [(1280,800),(375,812)]:
             quick.set_viewport_size({'width':width,'height':height})
+            portrait=candidate_card.locator('.audit-overview-identity img').bounding_box()
+            name=candidate_card.locator('.audit-overview h3').bounding_box()
             preview=candidate_card.get_by_alt_text('スクショのスキルレベル').bounding_box()
             read_level=candidate_card.locator('.audit-values').bounding_box()
-            assert preview and read_level and preview['x']+preview['width'] <= read_level['x']
+            assert portrait and name and preview and read_level
+            assert portrait['x']+portrait['width'] <= name['x']
+            assert portrait['y'] < name['y']+name['height'] and name['y'] < portrait['y']+portrait['height']
+            assert max(portrait['y']+portrait['height'],name['y']+name['height']) <= min(preview['y'],read_level['y'])
+            assert preview['x']+preview['width'] <= read_level['x']
+            assert preview['y'] < read_level['y']+read_level['height'] and read_level['y'] < preview['y']+preview['height']
             assert quick.evaluate('document.documentElement.scrollWidth===innerWidth')
         candidate_editor=audit_repair(quick,candidate_card)
         candidate_editor.get_by_role('button',name='テスト140',exact=True).click()
