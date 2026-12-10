@@ -846,6 +846,11 @@ function renderReview() {
     name.setAttribute('aria-label', `${label} ${row.source} ${row.row + 1}行 ${row.column + 1}列`);
     const identity = node('div', '', 'review-identity');
     const operations = node('div', '', 'review-row-actions');
+    const advanceConfirm = () => {
+      renderReview();
+      (root.querySelector<HTMLButtonElement>('.review-confirm') ??
+        el<HTMLButtonElement>('quickCalculate')).focus({preventScroll:true});
+    };
     const editButton = button('修正', edit, 'quiet review-edit');
     editButton.setAttribute('aria-label', `「${label}」を修正`);
     operations.append(editButton);
@@ -862,9 +867,7 @@ function renderReview() {
           prefetch([candidate]);
         }
         queueReviewEdit({...row, count:null, values:row.values.map(() => null)});
-        renderReview();
-        (root.querySelector<HTMLButtonElement>('.review-confirm') ??
-          el<HTMLButtonElement>('quickCalculate')).focus({preventScroll:true});
+        advanceConfirm();
       }, 'secondary review-confirm');
       confirmName.setAttribute('aria-label', `「${candidateName}」で名前を確定`);
       operations.prepend(confirmName);
@@ -873,10 +876,28 @@ function renderReview() {
     const thumbs = readingThumbnails(row);
     if (thumbs.childElementCount) identity.append(thumbs);
     let value: string | HTMLElement = data === null ? '' : items ? fmt(data as number) : '';
-    if (items && data === null) {
-      const candidates = new Set(batch.flatMap(row =>
-        row.screen === 'items' && row.countCandidate !== undefined ? [row.countCandidate] : []));
-      if (candidates.size === 1) value = `${fmt([...candidates][0])}（候補）`;
+    if (items && data === null && !batch.some(row => row.count !== null)) {
+      const candidates = batch.filter((row): row is ItemReading => row.screen === 'items' && row.countCandidate !== undefined);
+      const countRow = candidates[0];
+      const amount = countRow?.countCandidate;
+      if (amount !== undefined && candidates.every(row => row.countCandidate === amount)) {
+        value = `${fmt(amount)}（候補）`;
+        if (code && !missingName && !countRow.verified) {
+          const confirmCount = button('所持数を確定', () => {
+            if (excluded.has(countRow.key) || countRow.verified || countRow.count !== null || countRow.countCandidate !== amount) return;
+            appliedRows.delete(countRow);
+            countRow.code = code;
+            countRow.suggestedCode = undefined;
+            countRow.count = amount;
+            countRow.countCandidate = undefined;
+            countRow.verified = true;
+            queueReviewEdit(countRow);
+            advanceConfirm();
+          }, 'secondary review-confirm');
+          confirmCount.setAttribute('aria-label', `「${label}」の所持数 ${fmt(amount)} を確定`);
+          operations.prepend(confirmCount);
+        }
+      }
     }
     const cells = Array.isArray(data) ? data.map((level, slot) => levelCandidates?.[slot]?.length ?
       levelCandidates[slot].join('/') : levelText(level)) : [];

@@ -47,6 +47,11 @@
 .audit-crop img { width: 100%; height: auto; display: block; }
 .audit-editor { min-width: 0; display: grid; gap: .45rem; }
 .audit-field { min-width: 0; }
+.audit-candidates { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .3rem; }
+.audit-candidates:empty { display: none; }
+.audit-option { max-width: 100%; padding: .25rem .5rem; font-size: .82rem; overflow-wrap: anywhere; }
+.audit-slot { min-width: 0; }
+.audit-digit-options .audit-option { flex: 1 0 24px; padding-inline: .15rem; }
 .audit-number-source {
   width: min(100%, 210px);
   max-height: 42px;

@@ -1472,8 +1472,64 @@ try:
         fallback_app.locator('#quickCalculate').click()
         expect(fallback_app.locator('#resultData li')).to_contain_text('弓 カタログの名前')
         expect(fallback_app.locator('#resultData')).not_to_contain_text(opener['name'])
+        atlas_verification=fallback_workflow.new_page()
+        atlas_verification.goto(origin+'/dist/verification.html')
+        atlas_verification.locator('#auditScreenshots').set_input_files(synthetic)
+        expect(atlas_verification.locator('.audit-candidates').get_by_role('button',name='カタログの名前').first).to_be_visible()
         fallback_workflow.close()
         print('PASS Atlas matches calculate without selecting a name, even with the name API unavailable')
+
+        atlas_directory_blocked=False
+        quick_workflow=b.new_context(viewport={'width':375,'height':812},accept_downloads=True)
+        quick_workflow.route('**/*',app_route)
+        quick_workflow.route(origin+'/dist/workflow-images.js',lambda route:route.fulfill(
+            content_type='text/javascript',body="""
+            import {inspectScreenshot as inspect} from './workflow-images.js?fixture';
+            export * from './workflow-images.js?fixture';
+            export async function inspectScreenshot(file,...args) {
+                const capture=await inspect(file,...args);
+                if (file.name==='approve-stock.png') capture.rows.forEach(row => {
+                    Object.assign(row,{code:'701',count:null,countCandidate:0});
+                });
+                if (file.name==='check-candidates.png') {
+                    capture.rows.length=1;
+                    Object.assign(capture.rows[0],{code:'',suggestedCode:undefined,candidateIds:['268','140'],
+                        values:[4,null,9],readLevels:[4,null,9],levelCandidates:[null,[6,8],null]});
+                }
+                return capture;
+            }
+            """))
+        quick=quick_workflow.new_page()
+        quick.on('pageerror',lambda e:errors.append(str(e)))
+        quick.goto(origin+'/dist/index.html')
+        quick.locator('#screenshots').set_input_files({
+            'name':'approve-stock.png','mimeType':'image/png','buffer':base64.b64decode(widescreen)
+        })
+        quick.locator('#openReview').click()
+        approve=quick.get_by_role('button',name='「架空の素材」の所持数 0 を確定')
+        expect(approve).to_be_visible()
+        expect(quick.locator('#reviewTable')).to_contain_text('0（候補）')
+        approve.click()
+        expect(quick.locator('#rowEditor')).to_be_hidden()
+        expect(quick.locator('#reviewTable .flag')).to_have_text('確認済み')
+        expect(quick.locator('#reviewTable td').nth(1)).to_have_text('0')
+        expect(approve).to_have_count(0)
+
+        quick.goto(origin+'/dist/verification.html')
+        quick.locator('#auditScreenshots').set_input_files({**synthetic,'name':'check-candidates.png'})
+        candidate_card=quick.locator('.audit-card')
+        candidate_card.get_by_role('button',name='テスト140',exact=True).click()
+        candidate_card.get_by_role('button',name='2枠の候補 Lv.6').click()
+        expect(candidate_card.get_by_label('スキル2',exact=True)).to_have_value('6')
+        candidate_card.get_by_role('button',name='1行 1列のカードを正解として確定').click()
+        expect(candidate_card.locator('.audit-confirm-card')).to_have_count(0)
+        with quick.expect_download() as quick_truth:
+            quick.locator('#auditTruthOut').click()
+        accepted=json.loads(quick_truth.value.path().read_bytes())['images'][0]['cards'][0]
+        assert accepted['servant']=='140' and accepted['levels']==[4,6,9]
+        assert quick.evaluate('document.documentElement.scrollWidth===innerWidth')
+        quick_workflow.close()
+        print('PASS confirmed zero stock inline and recorded named skill candidates with one confirmation')
 
         retry_context=b.new_context(viewport={'width':1200,'height':900})
         retry_context.route('**/*',app_route)

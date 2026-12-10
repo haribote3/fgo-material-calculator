@@ -3,6 +3,9 @@ import { isId } from './recognition-core.js';
 import { emptyServantReferences, validateServantReferences } from './servant-references.js';
 import { combineMaterialNames, materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
+import { atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
+import { reviewInWorker, smallReading } from './review-work.js';
+import { loadAtlasClassIcons } from './servant-class.js';
 import { AtlasData, readWorkflow, servantDisplayName } from './workflow-data.js';
 import { emptyLearning, inspectScreenshot, loadLearning, mergeLearning, savedServantReferences, type Capture, type Learning } from './workflow-images.js';
 import { applyVerifiedLearning, learnVerifiedCapture, parseRecognitionExamples, readVerifiedLearning } from './verification-learning.js';
@@ -59,6 +62,7 @@ const visibleNames = new Map<Capture['rows'][number], () => void>();
 let references = emptyServantReferences();
 let baseline: RecognitionReport | undefined;
 let busy = false;
+let readingAtlasFaces = false;
 const draftKey = (sha: string) => `fgo-reading-draft-v1/${sha}`;
 
 function saveDraft(answer: Answer) {
@@ -104,9 +108,8 @@ function* observations(): Generator<Observation> {
     if (screen) {
       for (const row of capture.rows) {
         if (!row.bounds) continue;
-        const ids = row.screen === 'items' ? row.materialCandidateIds : row.candidateIds;
         const name = row.code || row.suggestedCode || null;
-        const candidates = [...new Set([...(name ? [name] : []), ...(ids ?? [])])].slice(0, 3);
+        const candidates = candidateIds(row);
         const base = {bounds: row.bounds, candidates};
         cards.push(row.screen === 'items'
           ? {...base, item: name, count: row.count ?? row.countCandidate ?? null}
@@ -256,8 +259,11 @@ function quantityInputValue(text: string): number | null | undefined {
 
 const levelText = (value: SkillLevel | null) => value === 0 ? '－' : String(value ?? '');
 const normalizeName = (value: string) => value.normalize('NFKC').trim();
-const candidateId = (row: Capture['rows'][number]) =>
-  (row.code || row.suggestedCode || (row.screen === 'items' ? row.materialCandidateIds?.[0] : row.candidateIds?.[0])) ?? null;
+function candidateIds(row: Capture['rows'][number]) {
+  const candidates = row.screen === 'items' ? row.materialCandidateIds : row.candidateIds;
+  return [...new Set([row.code || row.suggestedCode || '', ...(candidates ?? [])])].filter(Boolean).slice(0, 3);
+}
+const candidateId = (row: Capture['rows'][number]) => candidateIds(row)[0] ?? null;
 
 function updateCandidateStatus() {
   const host = el('auditCandidateStatus');
@@ -272,12 +278,14 @@ function updateCandidateStatus() {
     const id = candidateId(row);
     if (id && (row.screen !== 'items' || materialNames.has(id))) nameCount++;
     const numbers = row.screen === 'items' ? [row.count ?? row.countCandidate] : row.readLevels ?? row.values;
-    numberCount += numbers.filter(value => value != null).length;
+    numberCount += numbers.filter((value, i) => value != null || row.screen !== 'items' && row.levelCandidates?.[i]?.length).length;
     totalNumbers += numbers.length;
   }
   const numberLabel = answer.screen === 'items' ? '所持数' : 'スキルレベル';
   host.textContent = `読み取れた候補　名前 ${nameCount}/${trial.capture.rows.length}件 · ${numberLabel} ${numberCount}/${totalNumbers}枠`;
-  if (!nameCount && !numberCount) {
+  if (readingAtlasFaces && trial.capture.screen !== 'items') {
+    host.textContent = `名前の候補を照合中… · ${numberLabel} ${numberCount}/${totalNumbers}枠`;
+  } else if (!nameCount && !numberCount) {
     host.dataset.noCandidates = '';
     host.textContent = 'この画像では、名前も数字も読み取れませんでした。';
   }
@@ -292,6 +300,13 @@ function numericInput() {
   input.dataset.auditNumber = '';
   input.onfocus = () => input.select();
   return input;
+}
+
+function candidateButton(text: string, choose: () => void) {
+  const button = node('button', text, 'secondary audit-option');
+  button.type = 'button';
+  button.onclick = choose;
+  return button;
 }
 
 function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'], answer?: Answer, recorded?: CardAnswer, existingDraft?: CardDraft) {
@@ -315,6 +330,9 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   };
   const editor = node('div', '', 'audit-editor');
   const identity = node('div', '', 'audit-field');
+  const namesFound = node('div', '', 'audit-candidates');
+  let visibleIds = '';
+  let confirm: HTMLButtonElement | undefined;
 
   const name = node('input');
   name.type = 'text';
@@ -331,6 +349,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   const nameLabel = label(item ? '素材名' : 'サーヴァント', name);
   name.setAttribute('aria-label', item ? '画像に写っている素材名' : '画像に写っているサーヴァント');
   identity.append(nameLabel);
+  if (prefill) identity.append(namesFound);
 
   const values = node('div', '', 'audit-levels');
   const quantity = numericInput();
@@ -352,10 +371,26 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     const initial = edited === undefined ? initialLevels[i] ?? null : edited;
     field.value = levelText(initial);
     const candidates = prefill ? levelCandidates?.[i] : null;
-    field.placeholder = candidates?.length ? candidates.join(' / ') : '空欄';
+    field.placeholder = '空欄';
     if (initial !== null && prefill && edited === undefined) field.dataset.suggested = '';
     field.setAttribute('aria-label', `スキル${i + 1}`);
-    values.append(label(`${i + 1}枠`, field));
+    const input = label(`${i + 1}枠`, field);
+    const choices = node('div', '', 'audit-slot');
+    choices.append(input);
+    if (candidates?.length) {
+      const options = node('div', '', 'audit-candidates audit-digit-options');
+      for (const value of [...candidates].sort((a, b) => a - b)) {
+        const option = candidateButton(String(value), () => {
+          field.value = levelText(value);
+          field.setCustomValidity('');
+          field.dispatchEvent(new Event('change'));
+        });
+        option.setAttribute('aria-label', `${i + 1}枠の候補 Lv.${value}`);
+        options.append(option);
+      }
+      choices.append(options);
+    }
+    values.append(choices);
     return field;
   });
   if (levelCount) values.dataset.slots = String(levelCount);
@@ -365,6 +400,18 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     rejected.disabled = !answer;
     quantity.disabled = !answer || rejected.checked;
     for (const slot of slots) slot.disabled = !answer || rejected.checked;
+    editor.querySelectorAll<HTMLButtonElement>('.audit-option').forEach(button => {
+      button.disabled = !answer || rejected.checked;
+    });
+    updateConfirm();
+  }
+
+  function updateConfirm() {
+    if (!confirm) return;
+    const complete = !rejected.checked && !!currentId && name.validity.valid && (item ?
+      Number.isSafeInteger(quantityInputValue(quantity.value)) : slots.every(slot => skillInputValue(slot.value) != null));
+    confirm.textContent = complete ? '正解' : '入力を確定';
+    confirm.setAttribute('aria-label', complete ? `${preview.alt}を正解として確定` : `${preview.alt}の入力を確定`);
   }
 
   function readValues(): CardAnswer | null {
@@ -389,6 +436,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
 
   function save(change: Omit<CardDraft, 'bounds'>) {
     if (!answer) return;
+    updateConfirm();
     if (prefill) {
       Object.assign(draft, change);
       let imageDrafts = drafts.get(answer);
@@ -434,8 +482,12 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     name.setCustomValidity('');
     if (prefill) {
       const id = readName();
+      currentId = id;
       if (name.validity.valid) save({id});
-      else name.setCustomValidity('');
+      else {
+        name.setCustomValidity('');
+        updateConfirm();
+      }
     }
   };
   rejected.onchange = () => {
@@ -446,6 +498,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     const count = quantityInputValue(quantity.value);
     quantity.setCustomValidity(count === undefined ? '所持数は0以上の整数で入力してください。' : '');
     if (prefill && count !== undefined) save({count});
+    updateConfirm();
   };
   quantity.onchange = () => {
     const count = quantityInputValue(quantity.value);
@@ -459,6 +512,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
       const level = skillInputValue(slot.value);
       slot.setCustomValidity(level === undefined ? '1〜10を入力してください。未開放は0、読めない場合は空欄にします。' : '');
       if (prefill && level !== undefined) save({levels:{...draft.levels, [i]:level}});
+      updateConfirm();
     };
     slot.onchange = () => {
       const level = skillInputValue(slot.value);
@@ -483,7 +537,6 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     };
   }
 
-  update();
   const readout = node('p', '', 'audit-readout');
   function refreshName() {
     const suggestedId = candidateId(row);
@@ -495,6 +548,26 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
       const known = currentId ? knownNames.get(currentId) ?? '' : '';
       name.value = item || !currentId ? known : `${currentId} ${known}`.trimEnd();
       name.toggleAttribute('data-suggested', Boolean(currentId && prefill && !nameEdited));
+    }
+    if (prefill) {
+      const options = candidateIds(row).filter(id => knownNames.has(id)).map(id => [id, knownNames.get(id)!] as const);
+      const signature = JSON.stringify(options);
+      if (signature !== visibleIds) {
+        visibleIds = signature;
+        namesFound.replaceChildren(...options.map(([id, text]) => {
+          const option = candidateButton(text, () => {
+            currentId = id;
+            nameEdited = true;
+            name.value = item ? text : `${id} ${text}`;
+            name.setCustomValidity('');
+            delete name.dataset.suggested;
+            save({id});
+          });
+          option.disabled = rejected.checked;
+          return option;
+        }));
+      }
+      updateConfirm();
     }
     if (!toggleRead.checked) return;
     if (row.screen === 'items') {
@@ -518,9 +591,8 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   }
   editor.append(values, rejectLabel);
   if (answer && prefill) {
-    const confirm = node('button', 'このカードを確定', 'secondary audit-confirm-card');
+    confirm = node('button', '', 'secondary audit-confirm-card');
     confirm.type = 'button';
-    confirm.setAttribute('aria-label', `${preview.alt}を確定`);
     confirm.onclick = () => {
       if (busy) return;
       const value = readValues();
@@ -538,6 +610,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   visibleNames.set(row, refreshName);
   name.onblur = refreshName;
   refreshName();
+  update();
   return {card, readValues};
 }
 
@@ -656,7 +729,63 @@ cardsHost.addEventListener('keydown', event => {
 
 const atlas = new AtlasData();
 let namesStarted = false;
+const facesChecked = new WeakSet<Capture['rows'][number]>();
+async function readFaceGallery() {
+  const request = new AbortController();
+  const classRequest = new AbortController();
+  const timeout = setTimeout(() => classRequest.abort(), 10000);
+  const atlasClassIcons = loadAtlasClassIcons(classRequest.signal).catch(() => []);
+  const atlasClasses: Record<string, string> = {};
+  try {
+    const faces = await atlasFaceGalleryInWorker(({people}) => {
+      for (const {id, name, classLabel} of people ?? []) {
+        if (!names.has(id)) names.set(id, servantDisplayName({id, name}));
+        if (classLabel) atlasClasses[id] = classLabel;
+      }
+    }, request.signal);
+    return {atlasFaces: faces.references, atlasFacesPartial: faces.partial, atlasClasses, atlasClassIcons: await atlasClassIcons};
+  } finally {
+    classRequest.abort();
+    clearTimeout(timeout);
+  }
+}
+let faceGallery: ReturnType<typeof readFaceGallery> | undefined;
+
+async function matchAtlasNames() {
+  if (readingAtlasFaces) return;
+  const unread = () => [...trials.values()].flatMap(({capture}) => capture.rows.filter(row =>
+    row.screen !== 'items' && row.portrait && !row.code && !row.suggestedCode && !facesChecked.has(row)));
+  if (!unread().length) return;
+  readingAtlasFaces = true;
+  updateCandidateStatus();
+  let completed = false;
+  try {
+    faceGallery ??= readFaceGallery();
+    const gallery = await faceGallery;
+    const rows = unread();
+    if (!rows.length || !gallery.atlasFaces.length) return;
+    const {pending} = await reviewInWorker({
+      learning: emptyLearning(), verified: emptyLearning(), edits: [], pending: rows.map(smallReading),
+      servantNamesOnly: true, ...gallery,
+    });
+    for (const [i, row] of rows.entries()) {
+      const match = pending[i];
+      facesChecked.add(row);
+      if (row.screen === 'items' || match.screen === 'items' || row.code || row.suggestedCode) continue;
+      row.suggestedCode = match.code || match.suggestedCode;
+      row.candidateIds = [...new Set([...(match.candidateIds ?? []), ...(row.candidateIds ?? [])])].slice(0, 3);
+    }
+    completed = true;
+  } catch {
+    faceGallery = undefined;
+  } finally {
+    readingAtlasFaces = false;
+    refreshNames();
+    if (completed && unread().length) void matchAtlasNames();
+  }
+}
 async function suggestNames() {
+  void matchAtlasNames();
   if (namesStarted) return;
   namesStarted = true;
   try {
@@ -901,6 +1030,7 @@ jsonInput('auditRefs', async value => {
   references = gallery;
   for (const [sha, trial] of updated) trials.set(sha, trial);
   status(`顔の参照を${references.centered.length + references.legacy.length}件読み込みました。`);
+  void matchAtlasNames();
   void readMaterialNames();
 });
 
