@@ -120,8 +120,9 @@ export function parseRecognitionReport(value: unknown): RecognitionReport {
       if (!('levels' in values) || card.levelCandidates === undefined) return {...values, candidates};
       const levelCandidates = list(card.levelCandidates, values.levels.length).map((entry, slot) => {
         if (entry === null) return null;
-        const levels = list(entry, 2);
-        if (values.levels[slot] !== null || levels.length !== 2 || new Set(levels).size !== 2 ||
+        // A learned digit and up to three built-in candidates can disagree.
+        const levels = list(entry, 4);
+        if (values.levels[slot] !== null || levels.length < 2 || new Set(levels).size !== levels.length ||
             !levels.every(level => typeof level === 'number' && Number.isInteger(level) && level >= 1 && level <= 10))
           throw new Error('スキルレベルの候補が正しくありません。');
         return levels as SkillLevel[];

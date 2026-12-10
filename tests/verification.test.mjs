@@ -101,3 +101,13 @@ test('verification counts ambiguous skill slots separately and compares the same
   const bad = {...next.cards[0], levelCandidates:[[6,8],[8,9],null]};
   assert.throws(() => parseRecognitionReport(report([{...next,cards:[bad]}])), /候補/);
 });
+
+test('verification can reopen reports with three or four distinct candidates in a slot', () => {
+  const card = {...predicted, levels:[null, null, 10], levelCandidates:[[9,6,8],[5,8,6,9],null]};
+  const observed = {sha, screen:'normal', forced:false, cards:[card]};
+  assert.deepEqual(parseRecognitionReport(report([observed])).images[0].cards[0], card);
+  for (const invalid of [[8], [8,9,8], [5,6,7,8,9]]) {
+    const bad = {...card, levelCandidates:[invalid, card.levelCandidates[1], null]};
+    assert.throws(() => parseRecognitionReport(report([{...observed, cards:[bad]}])));
+  }
+});

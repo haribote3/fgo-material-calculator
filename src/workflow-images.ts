@@ -536,19 +536,19 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     const outline = row.outline;
     const observed = (entry: {value: SkillLevel | null; candidates: SkillLevel[] | null}) =>
       entry.value !== null || entry.candidates !== null;
-    const read = (screen: SkillScreen) => {
+    const read = (screen: SkillScreen, recheck = recheckSkillDigits) => {
       const recognize = (templates: OutlinePack['examples']) => {
         const candidates = Array<SkillLevel[] | null>(slotCount[mode]).fill(null);
         const levels = suggestOutlinedRow(outline, screen, templates, digitCrop && {
           crop: digitCrop, uncertain: (slot, values) => { candidates[slot] = values; },
           fallbackExamples: fallbackSkillTemplates(screen),
-          recheck: recheckSkillDigits,
+          recheck,
         });
         return levels.map((value, i) => ({value, candidates: candidates[i]}));
       };
       const levels = recognize(learned);
       const confusable = (level: SkillLevel | null) => level === 5 || level === 6 || level === 8 || level === 9;
-      const checkLearned = recheckSkillDigits && screen === 'normal' && levels.some(({value}) => confusable(value) || value === 1);
+      const checkLearned = recheck && screen === 'normal' && levels.some(({value}) => confusable(value) || value === 1);
       if (!checkLearned && levels.every(observed)) return levels;
       const fallback = recognize(fallbackSkillTemplates(screen));
       return levels.map((entry, i) => {
@@ -570,6 +570,15 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     const preferExchange = alternate.filter(observed).length > primary.filter(observed).length;
     row.outlineScreen = preferExchange ? 'exchange' : row.screen;
     const detected = preferExchange ? alternate : primary;
+    if (recheckSkillDigits && digitCrop && row.screen === 'normal' &&
+        detected.some(({value}) => value === 8 || value === 9)) {
+      const firstRead = read('normal', false);
+      for (const [i, {value}] of detected.entries()) {
+        const first = firstRead[i].value;
+        if ((first === 8 && value === 9) || (first === 9 && value === 8))
+          detected[i] = {value:null, candidates:[8, 9]};
+      }
+    }
     if (digitCrop) row.levelCandidates = detected.map(entry => entry.candidates);
     row.readLevels = row.values.map((value, i) => row.levelCandidates?.[i] ? null :
       row.readLevels?.[i] ?? value ?? detected[i].value);
