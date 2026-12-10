@@ -13,7 +13,10 @@ export type SkillDigitCheck = {
   crop: (x: number, y: number) => ImageData;
   uncertain: (slot: number, levels: SkillLevel[]) => void;
   fallbackExamples?: OutlineExample[];
+  recheck?: boolean;
 };
+const closeNormalLevels: Partial<Record<SkillLevel, readonly SkillLevel[]>> = {5: [6], 6: [5, 8], 8: [6, 9], 9: [8]};
+const normalRecheckOffsets = [[0, 0], [-.75, 0], [.75, 0], [0, -.75], [0, .75]] as const;
 type Strip = { width: number; height: number; pixels: number[] };
 
 export function outlinedPixels(rgba: Uint8ClampedArray, width: number, height: number): Outline {
@@ -256,11 +259,13 @@ function skillDigitLoops({data, width, height}: ImageData, contrast: number) {
   return holes.sort((a, b) => a.y - b.y);
 }
 
-function readSkillDigitShape(glyph: ImageData, first: SkillLevel) {
+const measureSkillDigit = (glyph: ImageData) => [32, 47, 60].map(contrast => skillDigitLoops(glyph, contrast));
+
+function readSkillDigitShape(measurements: ReturnType<typeof measureSkillDigit>, first: SkillLevel, minArea = 10) {
   // Require the hole pattern to survive different color thresholds. An 8 has a
   // second enclosed area, while 6 and 9 have one in opposite halves of the glyph.
-  const observations = [32, 47, 60].map(contrast => {
-    const holes = skillDigitLoops(glyph, contrast);
+  const observations = measurements.map(measurement => {
+    const holes = measurement.filter(hole => hole.area >= minArea);
     const [top, bottom] = holes;
     if (holes.length === 1) return top.y >= .59 ? 6 : top.y <= .48 ? 9 : undefined;
     if (holes.length === 2 && top.y <= .48 && bottom.y >= .59) {
@@ -277,6 +282,7 @@ function readSkillDigitShape(glyph: ImageData, first: SkillLevel) {
 
 export function suggestOutlinedRow(source: Outline, layout: SkillLayout, examples: OutlineExample[], check?: SkillDigitCheck) {
   const mode = layout === 'exchange' ? 'append' : layout;
+  const recheckNormal = layout === 'normal' && check?.recheck === true;
   const outline = layout === 'exchange' ? { ...source, white: source.gold } : source;
   const profile = profiles[mode], known = [...new Set(examples.map((r) => r.level))].sort((a, b) => a - b);
   type Result = { cost: number; levels: SkillLevel[]; distances: number[]; positions: number[]; y: number };
@@ -309,7 +315,7 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     return best;
   }
 
-  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+  for (let dy = recheckNormal ? -5 : -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
     const y = profile.baseline + dy, memo = new Map<string, Result>();
     function solve(remaining: number, x: number): Result {
       if (!remaining) return { cost: 0, levels: [], distances: [], positions: [], y };
@@ -386,8 +392,28 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     contenders.push(level);
   }
   for (const [slot, level] of read.entries()) {
+    const {positions, y, levels, distances} = best!;
+    const x = positions[slot];
+    const likely = level ?? levels[slot];
+    const checkNormal = recheckNormal && distances[slot] <= .53 &&
+      (likely === 5 || likely === 6 || likely === 8 || likely === 9);
+    const measurements = checkNormal ? measureSkillDigit(check.crop(x, y)) : undefined;
+    if (measurements) {
+      const shape = readSkillDigitShape(measurements, likely === 5 ? 6 : likely, 25);
+      if (shape !== undefined && (shape === likely || (likely === 5 || likely === 9) && (shape === 6 || shape === 8) ||
+          likely === 6 && shape === 8 && byLevel.has(8) && rankedDistance(8, x, y) <= distances[slot] + .075)) {
+        read[slot] = shape;
+        continue;
+      }
+      // A 5 or 9 should not have an enclosed lower region of this size.
+      if ((level === 5 || level === 9) && measurements.slice(0, 2).every(holes =>
+          holes.some(hole => hole.area >= 25 && hole.y >= .59))) {
+        read[slot] = null;
+        check.uncertain(slot, [level, 6, 8]);
+        continue;
+      }
+    }
     if (level !== 6 && level !== 8 && level !== 9) continue;
-    const x = best!.positions[slot], y = best!.y;
     const first = rankedDistance(level, x, y);
     const rival = contenders.filter(other => other !== level)
       .sort((a, b) => rankedDistance(a, x, y) - rankedDistance(b, x, y))[0];
@@ -396,11 +422,40 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
 
     // Read the glyph directly from the source image without resizing the whole card again.
     const candidates = [level, rival];
-    const shape = readSkillDigitShape(check.crop(x, y), level);
+    const shape = readSkillDigitShape(measurements ?? measureSkillDigit(check.crop(x, y)), level);
     if (shape !== undefined && candidates.includes(shape)) read[slot] = shape;
     else {
       read[slot] = null;
       check.uncertain(slot, candidates);
+    }
+  }
+  if (recheckNormal) {
+    const {positions, y} = best!;
+    for (const [slot, value] of read.entries()) {
+      if (value === null || !byLevel.has(value)) continue;
+      const x = positions[slot];
+      const distance = rankedDistance(value, x, y);
+      const rivals = (closeNormalLevels[value] ?? []).filter(digit =>
+        byLevel.has(digit) && rankedDistance(digit, x, y) - distance <= .075);
+      if (!rivals.length) continue;
+
+      const shapes = normalRecheckOffsets.map(([dx, dy]) => {
+        // Recenter the measurements after moving the crop, which spans 13 card pixels vertically.
+        const measurements = measureSkillDigit(check.crop(x + dx, y + dy))
+          .map(holes => holes.map(hole => ({...hole, y: hole.y + dy / 13})));
+        return readSkillDigitShape(measurements, 6, 25);
+      });
+      const agreement = shapes.filter(shape => shape === value).length;
+      const contradiction = rivals.some(rival => {
+        const votes = shapes.filter(shape => shape === rival).length;
+        return votes >= 2 && votes > agreement;
+      });
+      const missingLoop = shapes.every(shape => shape === undefined) &&
+        (value === 6 && rivals.includes(8) || value === 8 && rivals.includes(6));
+      if (contradiction || missingLoop) {
+        read[slot] = null;
+        check.uncertain(slot, [value, ...rivals]);
+      }
     }
   }
   return read;

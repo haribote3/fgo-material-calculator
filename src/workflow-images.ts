@@ -500,7 +500,7 @@ function sharedStockCandidate(original: Glyph[][], enlarged: Glyph[][], pack: Te
 }
 
 export function suggestReading(row: Reading, pack: Learning, partialAtlas = false,
-  digitCrop?: (x: number, y: number) => ImageData) {
+  digitCrop?: (x: number, y: number) => ImageData, recheckSkillDigits = false) {
   if (row.verified)
     return;
   if (row.screen === 'items' && row.icon) {
@@ -542,13 +542,28 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
         const levels = suggestOutlinedRow(outline, screen, templates, digitCrop && {
           crop: digitCrop, uncertain: (slot, values) => { candidates[slot] = values; },
           fallbackExamples: fallbackSkillTemplates(screen),
+          recheck: recheckSkillDigits,
         });
         return levels.map((value, i) => ({value, candidates: candidates[i]}));
       };
       const levels = recognize(learned);
-      if (levels.every(observed)) return levels;
+      const confusable = (level: SkillLevel | null) => level === 5 || level === 6 || level === 8 || level === 9;
+      const checkLearned = recheckSkillDigits && screen === 'normal' && levels.some(({value}) => confusable(value) || value === 1);
+      if (!checkLearned && levels.every(observed)) return levels;
       const fallback = recognize(fallbackSkillTemplates(screen));
-      return levels.map((entry, i) => observed(entry) ? entry : fallback[i]);
+      return levels.map((entry, i) => {
+        const builtIn = fallback[i];
+        if (!observed(entry)) return builtIn;
+        // A learned example can match the wrong label with a large margin.
+        if (checkLearned && entry.value !== null) {
+          const rivals = builtIn.value === null ? builtIn.candidates ?? [] : [builtIn.value];
+          if (!rivals.includes(entry.value) && rivals.some(value => confusable(entry.value) ? confusable(value) :
+              entry.value === 1 && value === 7)) {
+            return {value:null, candidates:[...new Set([entry.value, ...rivals])]};
+          }
+        }
+        return entry;
+      });
     };
     const primary = read(row.screen);
     const alternate = row.screen === 'append' && !primary.every(observed) ? read('exchange') : [];
@@ -583,7 +598,7 @@ function suggestStockReading(row: Extract<Reading, {screen: 'items'}>, templates
 }
 
 export async function inspectScreenshot(file: File, sha: string, pack: Learning, requested?: Screen,
-  showLevelPreview = false): Promise<Capture> {
+  showLevelPreview = false, {recheckSkillDigits = false} = {}): Promise<Capture> {
   if (file.size > 40 * 1024 * 1024)
     throw new Error('画像の容量が40 MiBを超えています。');
   const bitmap = await createImageBitmap(file);
@@ -686,7 +701,7 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
             y: card.y + (y - 7) * card.h / h, w: 11 * card.w / w, h: 13 * card.h / h});
           const glyph = crop(bitmap, source, 33, 39).getContext('2d')!;
           return glyph.getImageData(0, 0, 33, 39);
-        });
+        }, recheckSkillDigits);
       }
       if (reading.screen === 'items') suggestReading(reading, pack);
       capture.rows.push(reading);

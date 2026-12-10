@@ -40,6 +40,58 @@ test('right-aligned mixed-width slots can be learned and matched despite small s
   assert.throws(() => validateOutlinePack(pack, 'append'), /画面種別/);
 });
 
+test('original normal skill glyphs can correct confident 5 and 9 lookalikes', () => {
+  const query = mask([9, 9, 9]);
+  const learned = trainOutlinedRow(query, 'normal', [9, 9, 9]);
+  const ten = trainOutlinedRow(mask([10, 10, 10]), 'normal', [10, 10, 10])[0];
+  const glyph = (upper, lower) => {
+    const width = 33, height = 39;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (const [present, y] of [[upper, 9], [lower, 22]]) {
+      if (!present) continue;
+      for (let dy = 0; dy < 10; dy++) for (let dx = 0; dx < 11; dx++) {
+        if (dy === 0 || dy === 9 || dx === 0 || dx === 10) {
+          const start = ((y + dy) * width + 11 + dx) * 4;
+          data.set([241, 217, 91, 255], start);
+        }
+      }
+    }
+    return {width, height, data};
+  };
+  const read = (label, crop, recheck = true) => suggestOutlinedRow(query, 'normal',
+    [ten, ...learned.map(example => ({...example, level:label}))],
+    {recheck, crop:() => crop, uncertain:() => assert.fail('The glyph has a clear shape')});
+
+  assert.deepEqual(read(5, glyph(false, false)), [5, 5, 5]);
+  assert.deepEqual(read(5, glyph(false, true)), [6, 6, 6]);
+  assert.deepEqual(read(9, glyph(true, false)), [9, 9, 9]);
+  assert.deepEqual(read(9, glyph(true, true)), [8, 8, 8]);
+  assert.deepEqual(read(5, glyph(false, true), false), [5, 5, 5]);
+});
+
+test('verification rechecks only the ambiguous normal digit and offers both levels', () => {
+  const source = mask([0, 9, 10]);
+  const training = trainOutlinedRow(source, 'normal', [0, 9, 10]);
+  const digit = training.find(example => example.level === 9);
+  let removed = 0;
+  const other = digit.pixels.map((pixel, i) =>
+    pixel && i % 11 >= 2 && i % 11 <= 8 && i >= 22 && i < 121 && removed++ < 2 ? 0 : pixel);
+  const examples = [...training.filter(example => example.level !== 9),
+    {...digit, level:6}, {level:8, pixels:other}];
+  const crops = [], uncertain = [];
+  const check = {
+    crop: (x, y) => {
+      crops.push([x, y]);
+      return {width:33, height:39, data:new Uint8ClampedArray(33 * 39 * 4)};
+    },
+    uncertain: (slot, candidates) => uncertain.push([slot, candidates]),
+  };
+  assert.deepEqual(suggestOutlinedRow(source, 'normal', examples, check), [0, 6, 10]);
+  assert.deepEqual(suggestOutlinedRow(source, 'normal', examples, {...check, recheck:true}), [0, null, 10]);
+  assert.deepEqual(uncertain, [[1, [6, 8]]]);
+  assert.equal(new Set(crops.map(point => point.join(','))).size, 5);
+});
+
 test('only bright strokes with a dark outline contribute to the mask', () => {
   const width = 22, height = 16;
   const pixels = new Uint8ClampedArray(width * height * 4).fill(245);

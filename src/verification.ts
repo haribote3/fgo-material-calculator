@@ -930,7 +930,7 @@ async function inspect(file: File, sha: string, forced: VerificationScreen | nul
   const sameImageReferences = pack.servants.length !== faces.centered.length ||
     pack.legacyServants.length !== faces.legacy.length;
   const started = performance.now();
-  const capture = await inspectScreenshot(file, sha, pack, forced ?? undefined, true);
+  const capture = await inspectScreenshot(file, sha, pack, forced ?? undefined, true, {recheckSkillDigits:true});
   return {capture, forced, sameImageReferences, elapsedMs: Math.round(performance.now() - started)};
 }
 
@@ -1131,7 +1131,7 @@ el<HTMLButtonElement>('auditExamplesOut').onclick = async () => {
     for (const answer of images) {
       const {capture} = trials.get(answer.sha)!;
       const source = capture.screen === answer.screen ? capture
-        : await inspectScreenshot(capture.file, answer.sha, emptyLearning(), answer.screen);
+        : await inspectScreenshot(capture.file, answer.sha, emptyLearning(), answer.screen, false, {recheckSkillDigits:true});
       const accepted = learnVerifiedCapture(source, answer, pack);
       if (accepted) { used++; cards += accepted; }
     }
