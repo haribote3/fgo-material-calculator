@@ -980,6 +980,19 @@ try:
         expect(verification.locator('#auditSummary')).to_contain_text('比較できた画像 1／1枚')
         expect(verification.locator('#auditSummary')).to_contain_text('サーヴァント名（第1候補）')
         expect(verification.locator('#auditSummary')).to_contain_text('サーヴァント名（自動判定）')
+        assert isinstance(results['images'][0]['elapsedMs'],int)
+        for image in results['images']:
+            image.pop('elapsedMs',None)
+        verification.get_by_text('前回の読み取り結果と比較',exact=True).click()
+        verification.locator('#auditBaselineIn').set_input_files({
+            'name':'previous-results.json','mimeType':'application/json','buffer':json.dumps(results).encode()
+        })
+        expect(verification.locator('#auditBaseline')).to_contain_text('比較できた画像')
+        expect(verification.locator('#auditBaseline')).to_contain_text('画像解析時間')
+        assert verification.evaluate('document.documentElement.scrollWidth===innerWidth')
+        with verification.expect_download() as compared_summary:
+            verification.locator('#auditSummaryOut').click()
+        assert json.loads(compared_summary.value.path().read_bytes())['previousVersion']['images']==1
         verification.reload()
         verification.locator('#auditTruthIn').set_input_files({'name':'truth.json','mimeType':'application/json','buffer':original_truth})
         expect(verification.locator('#auditStatus')).to_contain_text('1枚分')

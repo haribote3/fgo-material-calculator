@@ -84,6 +84,12 @@
         <button id="auditSummaryOut" type="button" class="quiet" disabled>比較結果を保存</button>
         <button id="auditApplyAnswers" type="button" disabled>正解を読み取りに反映</button>
       </div>
+      <details id="auditBaselineOptions" class="audit-options">
+        <summary>前回の読み取り結果と比較</summary>
+        <button id="auditBaselinePick" type="button" class="quiet">比較元の結果JSONを開く</button>
+        <input id="auditBaselineIn" type="file" accept=".json,application/json" hidden>
+        <div id="auditBaseline"></div>
+      </details>
       <p id="auditApplyStatus" class="status" role="status" hidden></p>
       <p>正解と元の画像を開くと、読み取りの見本としてこのブラウザに保存できます。</p>
       <p>入力はこのブラウザに自動保存します。同じ画像を開くと再開できます。確定分はまとめてJSONに保存できます。</p>

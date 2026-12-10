@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareSkillScreens, parseAnswerSheet, parseRecognitionReport } from '../dist/verification-core.js';
+import { compareSkillScreens, compareWithBaseline, parseAnswerSheet, parseRecognitionReport } from '../dist/verification-core.js';
 
 const sha = 'c'.repeat(64);
 const bounds = {x: 211, y: 180, w: 116, h: 128};
@@ -79,4 +79,25 @@ test('material names and quantities are graded independently, including zero', (
   assert.deepEqual(check([expected], [{...observed, cards:[{...observed.cards[0], count:null}]}]).splits.holdout.quantities,
     {correct:0, wrong:0, blank:1, unlabeled:0});
   assert.throws(() => parseAnswerSheet(truth([{...expected, cards:[{...expected.cards[0], count:-1}]}])), /所持数/);
+});
+
+test('verification counts ambiguous skill slots separately and compares the same images to a legacy report', () => {
+  const other = 'd'.repeat(64);
+  const answers = [{sha, screen:'normal', split:'holdout', missed:0, cards:[{...verified, levels:[6,8,9]}]},
+    {sha:other, screen:'normal', split:'holdout', missed:0, cards:[verified]}];
+  const old = {sha, screen:'normal', forced:false, cards:[{...predicted, servant:'268', levels:[8,8,9]}]};
+  const next = {...old, elapsedMs:42, cards:[{...old.cards[0], levels:[null,8,null], levelCandidates:[[6,8],null,null]}]};
+  const previous = parseRecognitionReport(report([old, {...old, sha:other, forced:true}]));
+  const current = parseRecognitionReport(report([next, {...next, sha:other}]));
+  const compared = compareWithBaseline(previous, current, parseAnswerSheet(truth(answers)));
+  assert.equal(compared.images, 1);
+  const before = compared.baseline.holdout, after = compared.current.holdout;
+  assert.deepEqual(before.automaticSkills, {cards:1, wrongLevels:1});
+  assert.deepEqual(before.levels, {correct:2, wrong:1, blank:0, unlabeled:0});
+  assert.deepEqual(after.levels, {correct:1, wrong:0, blank:1, unlabeled:0});
+  assert.equal(before.levelReview.recorded, false);
+  assert.deepEqual(after.levelReview, {recorded:true, labeled:1, includesAnswer:1});
+  assert.deepEqual(after.processing, {images:1, totalMs:42});
+  const bad = {...next.cards[0], levelCandidates:[[6,8],[8,9],null]};
+  assert.throws(() => parseRecognitionReport(report([{...next,cards:[bad]}])), /候補/);
 });
