@@ -14,7 +14,11 @@
   <main class="verification">
     <h1>スクショの読み取りチェック</h1>
     <div class="panel audit-inputs">
-      <label class="label-wrap audit-upload"><span>スクショを追加</span><input id="auditScreenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+      <div class="audit-top-actions">
+        <button id="auditUpload" class="quiet" type="button">スクショを追加</button>
+        <button id="auditSaveTop" class="text-button" type="button" disabled>正解JSONを保存</button>
+      </div>
+      <input id="auditScreenshots" type="file" aria-label="スクショを追加" accept="image/png,image/jpeg,image/webp" multiple hidden>
       <div class="row-actions">
         <button id="auditTruthPick" class="quiet" type="button">保存した入力を開く</button>
       </div>
@@ -31,9 +35,17 @@
       </details>
     </div>
     <section id="auditReview" aria-label="カードごとの正解" hidden>
-      <nav id="auditJump" class="audit-jump" aria-label="画像へ移動" hidden></nav>
-      <p id="auditMaterialStatus" class="status" role="status" hidden></p>
-      <div id="auditImages"></div>
+      <div class="audit-tabs" role="tablist" aria-label="確認状況">
+        <button id="auditPendingTab" type="button" role="tab" aria-controls="auditQueue" aria-selected="true">確認待ち</button>
+        <button id="auditConfirmedTab" type="button" role="tab" aria-controls="auditQueue" aria-selected="false" tabindex="-1">確認済み</button>
+      </div>
+      <div id="auditQueue" role="tabpanel" aria-labelledby="auditPendingTab">
+        <p id="auditQueueEmpty" class="panel" role="status" hidden></p>
+        <p id="auditQueueStatus" class="audit-visually-hidden" role="status"></p>
+        <nav id="auditJump" class="audit-jump" aria-label="画像へ移動" hidden></nav>
+        <p id="auditMaterialStatus" class="status" role="status" hidden></p>
+        <div id="auditImages"></div>
+      </div>
       <datalist id="auditNames"></datalist>
       <datalist id="auditMaterials"></datalist>
     </section>
@@ -89,6 +101,20 @@
       <p>読み取り用データを反映するときは、書き出したJSONを本体の設定で開きます。</p>
     </section>
   </main>
+  <dialog id="auditRepair" class="audit-repair" aria-labelledby="auditRepairTitle">
+    <form id="auditRepairForm">
+      <div class="dialog-head">
+        <h2 id="auditRepairTitle"></h2>
+        <button id="auditRepairClose" type="button" class="quiet">戻る</button>
+      </div>
+      <p id="auditRepairSource" class="audit-card-position"></p>
+      <div id="auditRepairPreview" class="audit-repair-previews"></div>
+      <div id="auditRepairFields"></div>
+      <div class="row-actions">
+        <button id="auditRepairConfirm" type="submit">この内容で確定</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="auditZoom" class="audit-zoom">
     <div class="audit-zoom-content">
       <img id="auditZoomImage" alt="">

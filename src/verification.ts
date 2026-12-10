@@ -46,6 +46,10 @@ const numberFormat = new Intl.NumberFormat('ja-JP');
 const startBlank = el<HTMLInputElement>('auditStartBlank');
 const imagesHost = el('auditImages');
 const imageLinks = el('auditJump');
+const repairDialog = el<HTMLDialogElement>('auditRepair');
+const repairForm = el<HTMLFormElement>('auditRepairForm');
+const queueTabs = [el<HTMLButtonElement>('auditPendingTab'), el<HTMLButtonElement>('auditConfirmedTab')];
+let showConfirmed = false;
 const trials = new Map<string, Trial>();
 const imagePanels = new Map<string, ReturnType<typeof createImagePanel>>();
 const answers = new Map<string, Answer>();
@@ -53,6 +57,7 @@ const pendingScreens = new Set<string>();
 const blankStarts = new Set<string>();
 const drafts = new WeakMap<Answer, Map<string, CardDraft>>();
 const names = new Map<string, string>();
+const servantClasses = new Map<string, string>();
 const materialNames = new Map<string, string>();
 const materialChoiceLabels = new Map<string, string>();
 const visibleNames = new Map<Capture['rows'][number], () => void>();
@@ -62,7 +67,7 @@ let busy = false;
 let readingAtlasFaces = false;
 function setBusy(running: boolean) {
   busy = running;
-  for (const id of ['auditScreenshots','auditTruthPick','auditRefPick','auditBaselinePick','auditExamplesOut'])
+  for (const id of ['auditScreenshots','auditUpload','auditTruthPick','auditRefPick','auditBaselinePick','auditExamplesOut'])
     el<HTMLInputElement | HTMLButtonElement>(id).disabled = running;
   for (const panel of imagePanels.values()) panel.syncControls();
 }
@@ -162,6 +167,7 @@ function updateSummary() {
   examples.textContent = usable ? `読み取り用データを書き出す（${usable}枚）` : '読み取り用データを書き出す';
   const saveTruth = el<HTMLButtonElement>('auditTruthOut');
   saveTruth.disabled = !expected.images.length;
+  el<HTMLButtonElement>('auditSaveTop').disabled = saveTruth.disabled;
   saveTruth.textContent = expected.images.length ? `入力した正解を保存（${expected.images.length}枚）` : '入力した正解を保存';
   el<HTMLButtonElement>('auditReportOut').disabled = !observed.images.length;
   el<HTMLButtonElement>('auditSummaryOut').disabled = !expected.images.length || !observed.images.length;
@@ -280,12 +286,14 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   const card = node('article', '', 'panel audit-card');
   const item = row.screen === 'items';
   const knownNames = item ? materialChoiceLabels : names;
+  const queued = answer?.split === 'tuning';
   const prefill = answer?.split === 'tuning' && !recorded;
+  card.dataset.review = queued && recorded ? 'confirmed' : 'pending';
   const draft = existingDraft ?? {bounds};
   const preview = node('img');
   preview.loading = 'lazy';
   preview.decoding = 'async';
-  preview.src = row.preview;
+  preview.src = (row.screen === 'items' ? row.iconPreview : row.portraitPreview) || row.preview;
   preview.alt = `${row.row + 1}行 ${row.column + 1}列のカード`;
   const crop = node('button', '', 'audit-crop');
   crop.type = 'button';
@@ -293,11 +301,16 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   crop.append(preview);
   crop.onclick = () => {
     const zoom = el<HTMLImageElement>('auditZoomImage');
-    zoom.src = preview.src;
+    zoom.src = row.preview;
     zoom.alt = preview.alt;
     el<HTMLDialogElement>('auditZoom').showModal();
   };
   const editor = node('div', '', 'audit-editor');
+  const overview = node('div', '', 'audit-overview');
+  const overviewName = node('h3');
+  const overviewValues = node('div', '', 'audit-values');
+  const actions = node('div', '', 'audit-card-actions');
+  const fix = node('button', '修正', 'text-button audit-repair-card');
   const identity = node('div', '', 'audit-field');
   const namesFound = node('div', '', 'audit-candidates');
   let visibleIds = '';
@@ -318,7 +331,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   const nameLabel = label(item ? '素材名' : 'サーヴァント', name);
   name.setAttribute('aria-label', item ? '画像に写っている素材名' : '画像に写っているサーヴァント');
   identity.append(nameLabel);
-  if (prefill) identity.append(namesFound);
+  if (queued) identity.append(namesFound);
 
   const values = node('div', '', 'audit-levels');
   const quantity = numericInput();
@@ -339,7 +352,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
     const edited = draft.levels?.[i];
     const initial = edited === undefined ? initialLevels[i] ?? null : edited;
     field.value = levelText(initial);
-    const candidates = prefill ? levelCandidates?.[i] : null;
+    const candidates = queued ? levelCandidates?.[i] : null;
     field.placeholder = '空欄';
     if (initial !== null && prefill && edited === undefined) field.dataset.suggested = '';
     field.setAttribute('aria-label', `スキル${i + 1}`);
@@ -376,11 +389,27 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   }
 
   function updateConfirm() {
-    if (!confirm) return;
-    const complete = !rejected.checked && !!currentId && name.validity.valid && (item ?
+    if (!queued) return;
+    const label = currentId ? knownNames.get(currentId) ?? '' : '';
+    const identified = Boolean(currentId && name.validity.valid && (label || nameEdited));
+    const complete = !rejected.checked && identified && (item ?
       Number.isSafeInteger(quantityInputValue(quantity.value)) : slots.every(slot => skillInputValue(slot.value) != null));
-    confirm.textContent = complete ? '正解' : '入力を確定';
-    confirm.setAttribute('aria-label', complete ? `${preview.alt}を正解として確定` : `${preview.alt}の入力を確定`);
+    if (confirm) confirm.hidden = !complete;
+    fix.classList.toggle('audit-needs-repair', !prefill || !complete);
+    const klass = !item && currentId ? servantClasses.get(currentId) : undefined;
+    const displayName = label ? [klass, label].filter(Boolean).join(' ') : '';
+    overviewName.textContent = rejected.checked ? 'カードではない' : displayName ||
+      (identified ? `No.${currentId}` : item ? '素材名を確認' : 'サーヴァント名を確認');
+    overviewValues.replaceChildren();
+    if (rejected.checked) return;
+    const values = item ? [quantityInputValue(quantity.value)] : slots.map(slot => skillInputValue(slot.value));
+    for (const [index, value] of values.entries()) {
+      const text = value == null ? '要確認' : item ? `${numberFormat.format(value)}個` : levelText(value as SkillLevel);
+      const badge = node('span', text, 'audit-value');
+      if (value == null) badge.dataset.uncertain = '';
+      if (!item) badge.setAttribute('aria-label', `スキル${index + 1} ${text}`);
+      overviewValues.append(badge);
+    }
   }
 
   function readValues(): CardAnswer | null {
@@ -405,12 +434,14 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
 
   function save(change: Omit<CardDraft, 'bounds'>) {
     if (!answer) return;
-    updateConfirm();
-    if (prefill) {
-      Object.assign(draft, change);
-      let imageDrafts = drafts.get(answer);
-      if (!imageDrafts) drafts.set(answer, imageDrafts = new Map());
-      imageDrafts.set(regionKey(bounds), draft);
+    if (queued) {
+      if (prefill) {
+        Object.assign(draft, change);
+        let imageDrafts = drafts.get(answer);
+        if (!imageDrafts) drafts.set(answer, imageDrafts = new Map());
+        imageDrafts.set(regionKey(bounds), draft);
+        updateConfirm();
+      }
     } else {
       const value = readValues();
       if (value) {
@@ -447,7 +478,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   name.oninput = () => {
     nameEdited = true;
     name.setCustomValidity('');
-    if (prefill) {
+    if (queued) {
       const id = readName();
       currentId = id;
       if (name.validity.valid) save({id});
@@ -516,7 +547,7 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
       name.value = item || !currentId ? known : `${currentId} ${known}`.trimEnd();
       name.toggleAttribute('data-suggested', Boolean(currentId && prefill && !nameEdited));
     }
-    if (prefill) {
+    if (queued) {
       const options = candidateIds(row).filter(id => knownNames.has(id)).map(id => [id, knownNames.get(id)!] as const);
       const signature = JSON.stringify(options);
       if (signature !== visibleIds) {
@@ -551,38 +582,107 @@ function pictureCard(row: Capture['rows'][number], bounds: CardAnswer['bounds'],
   }
   editor.append(identity);
   const numberPreview = row.screen === 'items' ? row.numberPreview : row.levelPreview;
+  const sources = node('div', '', 'audit-card-previews');
+  sources.append(crop);
   if (numberPreview) {
-    const source = node('img', '', 'audit-number-source');
+    const source = node('img');
     source.loading = 'lazy';
     source.decoding = 'async';
     source.src = numberPreview;
     source.alt = item ? 'スクショの所持数' : 'スクショのスキルレベル';
-    editor.append(source);
+    const enlarge = node('button', '', 'audit-crop audit-number-source');
+    enlarge.type = 'button';
+    enlarge.setAttribute('aria-label', `${source.alt}を拡大`);
+    enlarge.append(source);
+    enlarge.onclick = () => {
+      const zoom = el<HTMLImageElement>('auditZoomImage');
+      zoom.src = source.src;
+      zoom.alt = source.alt;
+      el<HTMLDialogElement>('auditZoom').showModal();
+    };
+    sources.prepend(enlarge);
   }
   editor.append(values, rejectLabel);
-  if (answer && prefill) {
-    confirm = node('button', '', 'secondary audit-confirm-card');
-    confirm.type = 'button';
-    confirm.onclick = () => {
-      if (busy) return;
+  function finish(value: CardAnswer) {
+    if (!answer || busy) return;
+    const pendingCards = '.audit-card[data-review="pending"]:not([hidden]):has(.audit-repair-card)';
+    const next = !recorded && [...imagesHost.querySelectorAll<HTMLElement>(pendingCards)];
+    const index = next ? next.indexOf(card) : -1;
+    const top = card.getBoundingClientRect().top;
+    if (repairDialog.open) repairDialog.close('confirmed');
+    cardLabel(answer, value);
+    drafts.get(answer)?.delete(regionKey(bounds));
+    render(row.sha);
+    const pending = imagesHost.querySelectorAll<HTMLElement>(pendingCards);
+    const target = index >= 0 ? pending[index] ?? pending[pending.length - 1] : document.getElementById(card.id);
+    const action = target?.querySelector<HTMLButtonElement>('.audit-confirm-card:not([hidden]), .audit-repair-card');
+    if (action && target) {
+      if (index >= 0 && pending[index]) window.scrollBy(0, target.getBoundingClientRect().top - top);
+      const rect = action.getBoundingClientRect();
+      const tabBar = queueTabs[0].parentElement!.getBoundingClientRect();
+      action.focus({preventScroll: rect.top >= tabBar.bottom && rect.bottom <= window.innerHeight});
+    } else {
+      queueTabs[showConfirmed ? 1 : 0].focus();
+    }
+    el('auditQueueStatus').textContent = recorded ? '修正を確定しました。' : '確認済みに移動しました。';
+  }
+  function openRepair() {
+    if (!answer || busy || repairDialog.open) return;
+    el('auditRepairTitle').textContent = `${screenNames[row.screen]}を修正`;
+    el('auditRepairSource').textContent = `${row.source} ／ ${row.row + 1}行 ${row.column + 1}列`;
+    el('auditRepairPreview').replaceChildren(...[...sources.children].map(button => {
+      const copy = button.cloneNode(true) as HTMLButtonElement;
+      copy.onclick = (button as HTMLButtonElement).onclick;
+      return copy;
+    }));
+    el('auditRepairFields').replaceChildren(editor);
+    repairForm.onsubmit = event => {
+      event.preventDefault();
       const value = readValues();
-      if (!value) return;
-      cardLabel(answer, value);
-      drafts.get(answer)?.delete(regionKey(bounds));
-      const grid = card.parentElement;
-      render(row.sha);
-      grid?.querySelector<HTMLButtonElement>('.audit-confirm-card')?.focus();
+      if (value) finish(value);
     };
-    editor.append(confirm);
+    repairDialog.onclose = () => {
+      if (repairDialog.open) return;
+      el('auditRepairFields').replaceChildren();
+      el('auditRepairPreview').replaceChildren();
+      repairForm.onsubmit = null;
+      if (recorded && repairDialog.returnValue !== 'confirmed') {
+        render(row.sha);
+        document.getElementById(card.id)?.querySelector<HTMLButtonElement>('.audit-repair-card')?.focus({preventScroll:true});
+      }
+    };
+    repairDialog.returnValue = '';
+    repairDialog.showModal();
+    editor.querySelector<HTMLElement>(':invalid')?.focus();
   }
   const position = node('p', '', 'audit-card-position');
   position.append(node('span', row.source, 'audit-card-source'), node('span', `${row.row + 1}行 ${row.column + 1}列`));
-  card.append(position, crop, editor, readout);
+  card.append(position, sources);
+  if (queued) {
+    fix.type = 'button';
+    fix.onclick = openRepair;
+    if (prefill) {
+      confirm = node('button', '正解', 'audit-confirm-card');
+      confirm.type = 'button';
+      confirm.setAttribute('aria-label', `${preview.alt}を正解として確定`);
+      confirm.onclick = () => {
+        const value = readValues();
+        if (value) finish(value);
+      };
+      actions.append(confirm);
+    }
+    actions.append(fix);
+    overview.append(overviewName, overviewValues, actions);
+    card.append(overview);
+  } else {
+    card.append(editor);
+  }
+  card.append(readout);
   visibleNames.set(row, refreshName);
   name.onblur = refreshName;
   refreshName();
   update();
-  return {card, readValues};
+  return {card, readValues, openRepair};
 }
 
 function createImagePanel(sha: string, fileName: string) {
@@ -608,6 +708,7 @@ function createImagePanel(sha: string, fileName: string) {
   const entryHelp = control('entry-help');
   let lastTrial: Trial | undefined;
   let lastAnswer: Answer | undefined;
+  let hasBulkAction = false;
 
   function syncControls() {
     const answer = answers.get(sha);
@@ -620,6 +721,7 @@ function createImagePanel(sha: string, fileName: string) {
     showRead.disabled = split.value === 'holdout';
     if (showRead.disabled) showRead.checked = false;
     confirmButton.disabled = busy;
+    cards.querySelectorAll<HTMLButtonElement>('.audit-card-actions button').forEach(button => { button.disabled = busy; });
   }
 
   function refreshCandidates() {
@@ -671,7 +773,7 @@ function createImagePanel(sha: string, fileName: string) {
     original.src = capture.preview;
     missed.value = String(answer?.missed ?? 0);
     cards.dataset.screen = capture.screen ?? '';
-    confirmRow.hidden = true;
+    hasBulkAction = false;
     confirmButton.onclick = null;
     entryHelp.textContent = '';
     const rows = capture.rows.flatMap(row => row.bounds ? [{row, bounds: row.bounds}] : []);
@@ -707,23 +809,25 @@ function createImagePanel(sha: string, fileName: string) {
         remaining--;
         unreviewed.push(editor);
       }
+      editor.card.id = `${section.id}-card-${item.row.row}-${item.row.column}`;
       return editor.card;
     });
     cards.replaceChildren(...editors);
     if (rows.length) {
-      const inputHelp = answer.split === 'holdout' ? '画像を見て、空欄に正解を入力します。'
-        : unreviewed.length ? '青い欄は読み取り候補です。画像を押すと拡大できます。'
-        : 'この画像の入力は確定済みです。';
-      entryHelp.textContent = capture.screen === 'items' ? inputHelp : `${inputHelp} 未開放は0。Enterで次の枠へ。`;
+      if (answer.split === 'holdout') entryHelp.textContent = capture.screen === 'items'
+        ? '画像を見て、空欄に正解を入力します。' : '未開放は0。Enterで次の枠へ。';
     }
     if (answer.split !== 'tuning' || !unreviewed.length) return;
-    confirmRow.hidden = false;
+    hasBulkAction = true;
     confirmButton.onclick = () => {
       if (busy) return;
       const verified: CardAnswer[] = [];
       for (const editor of unreviewed) {
         const value = editor.readValues();
-        if (!value) return;
+        if (!value) {
+          editor.openRepair();
+          return;
+        }
         verified.push(value);
       }
       for (const value of verified) cardLabel(answer, value);
@@ -737,12 +841,48 @@ function createImagePanel(sha: string, fileName: string) {
   link.href = `#${section.id}`;
   imageLinks.append(link);
   imagesHost.append(section);
-  return {redraw, syncControls, refreshCandidates};
+  function filterQueue() {
+    let pending = 0, confirmed = 0;
+    for (const card of cards.querySelectorAll<HTMLElement>('.audit-card')) {
+      const reviewed = card.dataset.review === 'confirmed';
+      card.hidden = reviewed !== showConfirmed;
+      if (reviewed) confirmed++;
+      else pending++;
+    }
+    const needsImageReview = !cards.childElementCount || pendingScreens.has(sha) || !lastAnswer;
+    section.hidden = showConfirmed ? confirmed === 0 : pending === 0 && !needsImageReview;
+    link.hidden = section.hidden;
+    confirmRow.hidden = showConfirmed || !hasBulkAction;
+    return {pending, confirmed, shown: !section.hidden};
+  }
+  return {redraw, syncControls, refreshCandidates, filterQueue};
+}
+
+function filterQueue() {
+  let pending = 0, confirmed = 0, shown = 0;
+  for (const panel of imagePanels.values()) {
+    const group = panel.filterQueue();
+    pending += group.pending;
+    confirmed += group.confirmed;
+    shown += Number(group.shown);
+  }
+  imageLinks.hidden = shown < 2;
+  const active = showConfirmed ? 1 : 0;
+  const tabLabels = ['確認待ち', '確認済み'];
+  const counts = [pending, confirmed];
+  for (const [index, tab] of queueTabs.entries()) {
+    tab.textContent = `${tabLabels[index]} ${counts[index]}件`;
+    tab.setAttribute('aria-selected', String(index === active));
+    tab.tabIndex = index === active ? 0 : -1;
+  }
+  el('auditQueue').setAttribute('aria-labelledby', queueTabs[active].id);
+  const empty = el('auditQueueEmpty');
+  empty.hidden = shown !== 0;
+  empty.textContent = showConfirmed ? '確認済みのカードはありません。' : '確認待ちのカードはありません。';
 }
 
 function render(changed?: string): void {
   el('auditReview').hidden = !trials.size;
-  imageLinks.hidden = trials.size < 2;
   for (const [sha, trial] of trials) {
     let panel = imagePanels.get(sha);
     if (!panel) {
@@ -751,6 +891,7 @@ function render(changed?: string): void {
     }
     panel.redraw(trial, answers.get(sha), changed === sha);
   }
+  filterQueue();
   updateSummary();
 }
 
@@ -773,7 +914,10 @@ async function readFaceGallery() {
     const faces = await atlasFaceGalleryInWorker(({people}) => {
       for (const {id, name, classLabel} of people ?? []) {
         if (!names.has(id)) names.set(id, servantDisplayName({id, name}));
-        if (classLabel) atlasClasses[id] = classLabel;
+        if (classLabel) {
+          atlasClasses[id] = classLabel;
+          servantClasses.set(id, classLabel);
+        }
       }
     }, request.signal);
     if (!faces.missing && typeof BroadcastChannel !== 'undefined') {
@@ -828,7 +972,10 @@ async function suggestNames() {
   namesStarted = true;
   try {
     const people = await atlas.servantList();
-    for (const entry of people) names.set(entry.id, servantDisplayName(entry));
+    for (const entry of people) {
+      names.set(entry.id, servantDisplayName(entry));
+      if (entry.classLabel) servantClasses.set(entry.id, entry.classLabel);
+    }
     el('auditNames').replaceChildren(...people.map(({id, name}) => {
       const label = `${id} ${name.trim()}`;
       return new Option(label, label);
@@ -967,6 +1114,7 @@ async function importScreens(files: File[]) {
     }
   } finally {
     setBusy(false);
+    if (added) showConfirmed = false;
     status([`${added}枚を追加しました。`, ...messages].join(' '));
     render();
     if (added) {
@@ -1058,6 +1206,29 @@ files.onchange = () => {
   void importScreens(images);
 };
 el<HTMLButtonElement>('auditZoomClose').onclick = () => el<HTMLDialogElement>('auditZoom').close();
+el<HTMLButtonElement>('auditRepairClose').onclick = () => repairDialog.close();
+repairForm.addEventListener('keydown', event => {
+  const field = event.target;
+  if (event.key !== 'Enter' || event.isComposing || !(field instanceof HTMLInputElement) ||
+      !field.hasAttribute('data-audit-number')) return;
+  event.preventDefault();
+  if (!field.reportValidity()) return;
+  const numbers = [...repairForm.querySelectorAll<HTMLInputElement>('input[data-audit-number]:enabled')];
+  (numbers[numbers.indexOf(field) + 1] ?? el('auditRepairConfirm')).focus();
+});
+for (const [index, tab] of queueTabs.entries()) {
+  tab.onclick = () => {
+    showConfirmed = index === 1;
+    filterQueue();
+  };
+  tab.onkeydown = event => {
+    const next = {ArrowLeft:1 - index, ArrowRight:1 - index, Home:0, End:1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    queueTabs[next].click();
+    queueTabs[next].focus();
+  };
+}
 function changeScreen(sha: string, screen: string) {
   if (!isVerificationScreen(screen)) {
     render();
@@ -1146,6 +1317,8 @@ el<HTMLButtonElement>('auditExamplesOut').onclick = async () => {
   }
 };
 el<HTMLButtonElement>('auditTruthOut').onclick = () => downloadJson(answerSheet(), 'fgo-reading-answers.json');
+el<HTMLButtonElement>('auditSaveTop').onclick = () => el<HTMLButtonElement>('auditTruthOut').click();
+pick('auditUpload', 'auditScreenshots');
 el<HTMLButtonElement>('auditReportOut').onclick = () => downloadJson(report(), 'fgo-reading-results.json');
 el<HTMLButtonElement>('auditSummaryOut').onclick = () => {
   const observed = report(), expected = answerSheet();
