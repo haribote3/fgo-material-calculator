@@ -219,3 +219,27 @@ test('an independent class icon vetoes an automatic face match from a different 
   assert.equal(withIcon.suggestedCode, undefined);
   assert.deepEqual(withIcon.candidateIds, ['1']);
 });
+
+test('class marks from the same screenshot remove a wrong-class candidate when Atlas faces are incomplete', () => {
+  const detail = base => ({...feature(0, base), rgb:Array.from({length:192}, (_, i) => base + (i % 24 < 12 ? 0 : 25))});
+  const emblem = feature(8, 104);
+  const row = (sha, value) => ({
+    sha, screen:'normal', code:'', verified:false, values:[6,6,6],
+    portrait:{centered:detail(value), legacy:detail(value), classEmblem:emblem},
+  });
+  const atlasFaces = [15, 78, 142, 215].map((value, index) =>
+    ref(String(index + 1), ATLAS_PILOT_VARIANT_PREFIX + index, detail(value)));
+  const verified = emptyLearning();
+  verified.servants = [ref('4', FACE_VARIANT_PREFIX + 'lookalike', detail(142))];
+  const run = (sha, withRightFace = true) => runReviewWork({
+    learning:emptyLearning(), verified, edits:[], servantNamesOnly:true, atlasFacesPartial:true,
+    atlasFaces:withRightFace ? atlasFaces : atlasFaces.filter(face => face.id !== '3'),
+    atlasClasses:{'1':'殺','2':'殺','3':'殺','4':'術'},
+    pending:[row('same', 15), row('same', 78), row(sha, 142)],
+  }).pending.at(-1);
+
+  assert.ok(run('other').candidateIds.includes('4'));
+  assert.deepEqual(run('same').candidateIds, ['3']);
+  assert.deepEqual(run('same', false).candidateIds, []);
+  assert.equal(run('same').suggestedCode, undefined);
+});

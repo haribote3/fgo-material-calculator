@@ -188,6 +188,7 @@ function queueReviewEdit(row: Reading) {
             target.candidateIds = reading.candidateIds;
             target.suggestedCode = reading.suggestedCode;
             target.exactReference = reading.exactReference;
+            target.atlasAnchor = reading.atlasAnchor;
           }
           target.readLevels = reading.readLevels;
           target.outlineScreen = reading.outlineScreen;
@@ -211,12 +212,15 @@ async function refreshLoadedServantNames() {
     const stored = await readVerifiedLearning().catch(() => verifiedLearning);
     if (epoch !== reviewEpoch) return;
     verifiedLearning = stored;
-    const rows = allRows().filter(row => row.screen !== 'items' && row.portrait &&
-      !recognizedCode(row) && !row.verified && !row.nameVerified && !appliedRows.has(row));
+    const availableRows = allRows().filter(row => row.screen !== 'items' && row.portrait &&
+      !row.verified && !row.nameVerified && !appliedRows.has(row) && !excluded.has(row.key));
+    const rows = availableRows.filter(row => !recognizedCode(row));
     if (!rows.length) return;
     const snapshot = rows.map(smallReading);
+    const classContext = availableRows.filter(row => row.screen !== 'items' && (row.atlasAnchor || row.code) && recognizedCode(row)).map(smallReading);
     const {pending} = await reviewInWorker({
       learning, verified: verifiedLearning, edits: [], pending: snapshot, servantNamesOnly: true, atlasFaces, atlasFacesPartial, atlasClasses, atlasClassIcons,
+      classContext,
     });
     if (epoch !== reviewEpoch) return;
     let changed = false;
@@ -232,6 +236,7 @@ async function refreshLoadedServantNames() {
       row.suggestedCode = update.suggestedCode;
       row.candidateIds = update.candidateIds;
       row.exactReference = update.exactReference;
+      row.atlasAnchor = update.atlasAnchor;
     }
     if (changed) {
       refreshReadingView();

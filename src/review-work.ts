@@ -13,6 +13,7 @@ export type ReviewWork = {
   atlasFacesPartial?: boolean;
   atlasClasses?: Record<string, string>;
   atlasClassIcons?: AtlasClassIcon[];
+  classContext?: Reading[];
 };
 
 export function smallReading(row: Reading): Reading {
@@ -29,24 +30,16 @@ function confirmsClassMatch(portrait: PortraitFeatures, id: string, classFaces: 
     .slice(0, 2).some(candidate => candidate.id === id));
 }
 
-function refineAtlasMatches(rows: Reading[], faces: Reference[], classes: Record<string, string>, icons: AtlasClassIcon[]) {
+function refineAtlasMatches(rows: Reading[], context: Reading[], faces: Reference[], classes: Record<string, string>, icons: AtlasClassIcon[], partial: boolean) {
+  const shots = new Set(rows.flatMap(row => row.screen !== 'items' && !row.verified && !row.nameVerified && row.portrait ? [row.sha] : []));
+  const classRows = [...rows, ...context.filter(row => shots.has(row.sha))];
   const independentClasses = new Map<Reading, string>();
   if (icons.length) {
-    for (const row of rows) {
+    for (const row of classRows) {
       if (row.screen === 'items' || row.verified || row.nameVerified || !row.portrait?.classIcon) continue;
       const label = matchAtlasClassIcon(row.portrait.classIcon, icons);
       if (label) independentClasses.set(row, label);
     }
-  }
-  const emblems = new Map<string, ClassEmblem[]>();
-  for (const row of rows) {
-    if (row.screen === 'items' || row.verified || !row.atlasAnchor || !row.portrait?.classEmblem) continue;
-    const classLabel = classes[row.atlasAnchor];
-    const independentClass = independentClasses.get(row);
-    if (!classLabel || independentClass && independentClass !== classLabel) continue;
-    const group = emblems.get(row.screen) ?? [];
-    group.push({id: row.atlasAnchor, classLabel, feature: row.portrait.classEmblem});
-    emblems.set(row.screen, group);
   }
   const facesByClass = new Map<string, Reference[]>();
   const facesById = new Map<string, Reference[]>();
@@ -60,15 +53,32 @@ function refineAtlasMatches(rows: Reading[], faces: Reference[], classes: Record
     group.push(face);
     facesByClass.set(classLabel, group);
   }
+  const emblems = new Map<string, (ClassEmblem & {row: Reading})[]>();
+  for (const row of classRows) {
+    if (row.screen === 'items' || row.verified || !row.portrait?.classEmblem) continue;
+    const id = row.atlasAnchor || row.code;
+    const classLabel = classes[id];
+    const independentClass = independentClasses.get(row);
+    if (!classLabel || independentClass && independentClass !== classLabel) continue;
+    // Earlier local matches can support their neighbors if the Atlas face independently agrees.
+    if (!row.atlasAnchor && !confirmsAlignedFace(portraitForAtlas(row, row.portrait), facesById.get(id) ?? [], faces)) continue;
+    const key = JSON.stringify([row.sha, row.screen]);
+    const group = emblems.get(key) ?? [];
+    group.push({id, classLabel, feature: row.portrait.classEmblem, row});
+    emblems.set(key, group);
+  }
   for (const row of rows) {
     if (row.screen === 'items' || row.verified || row.nameVerified || row.exactReference || !row.portrait?.classEmblem) continue;
     const independentClass = independentClasses.get(row);
     const suggested = row.code || row.suggestedCode;
     const conflict = !!(suggested && independentClass && classes[suggested] && classes[suggested] !== independentClass);
-    const existing = (row.candidateIds ?? []).filter(id => !independentClass || !classes[id] || classes[id] === independentClass);
-    if (independentClass) row.candidateIds = existing;
-    if ((row.code || row.atlasAnchor) && !conflict) continue;
-    const classLabel = independentClass ?? matchClassEmblem(row.portrait.classEmblem, emblems.get(row.screen) ?? []);
+    const peers = emblems.get(JSON.stringify([row.sha, row.screen])) ?? [];
+    const classLabel = independentClass ?? matchClassEmblem(row.portrait.classEmblem, peers.filter(peer => peer.row !== row));
+    const candidateClass = independentClass ?? (!suggested ? classLabel : undefined);
+    const existing = (row.candidateIds ?? []).filter(id => !candidateClass || !classes[id] || classes[id] === candidateClass);
+    if (candidateClass) row.candidateIds = existing;
+    if (suggested && (row.code || row.atlasAnchor) && !conflict) continue;
+    if (partial && !candidateClass) continue;
     if (suggested && !conflict && (!classLabel || !classes[suggested] || classes[suggested] === classLabel)) continue;
     if (conflict) {
       row.code = '';
@@ -77,7 +87,7 @@ function refineAtlasMatches(rows: Reading[], faces: Reference[], classes: Record
     row.suggestedCode = undefined;
     const portrait = portraitForAtlas(row, row.portrait);
     const classFaces = classLabel ? facesByClass.get(classLabel) ?? [] : [];
-    if (!suggested && !existing.length) {
+    if (!partial && !suggested && !existing.length) {
       const {atlasNear: near, atlasClosest: closest} = row;
       let id: string | undefined;
       if (near && classLabel && classes[near] === classLabel && confirmsClassMatch(portrait, near, classFaces, faces)) id = near;
@@ -93,7 +103,10 @@ function refineAtlasMatches(rows: Reading[], faces: Reference[], classes: Record
     // A class match can order plausible face candidates. It does not confirm a name on its own.
     if (classFaces.length) {
       const ranking = rankAtlasFaces(portrait, classFaces);
-      const choices = ranking.filter(face => face.distance <= .19 && face.distance - ranking[0].distance <= .035);
+      const [best, next] = ranking;
+      const choices = partial
+        ? best && best.distance <= .15 && (next?.distance ?? Infinity) - best.distance >= .035 ? [best] : []
+        : ranking.filter(face => face.distance <= .19 && face.distance - ranking[0].distance <= .035);
       const sameClass = existing.filter(id => classes[id] === classLabel);
       row.candidateIds = [...new Set([...sameClass, ...choices.map(face => face.id), ...existing])].slice(0, 3);
     } else if (!independentClass && !existing.length) {
@@ -104,7 +117,7 @@ function refineAtlasMatches(rows: Reading[], faces: Reference[], classes: Record
   }
 }
 
-export function runReviewWork({learning, verified, edits, pending, servantNamesOnly, atlasFaces, atlasFacesPartial, atlasClasses, atlasClassIcons}: ReviewWork) {
+export function runReviewWork({learning, verified, edits, pending, servantNamesOnly, atlasFaces, atlasFacesPartial, atlasClasses, atlasClassIcons, classContext}: ReviewWork) {
   for (const edit of edits) learnRow(edit, learning);
   const references = mergeLearning(verified, learning);
   if (atlasFaces?.length) {
@@ -125,7 +138,7 @@ export function runReviewWork({learning, verified, edits, pending, servantNamesO
       suggestServantIdentity(row, references, partial);
     }
   }
-  if (atlasFaces?.length && atlasClasses && !partial) refineAtlasMatches(pending, atlasFaces, atlasClasses, atlasClassIcons ?? []);
+  if (atlasFaces?.length && atlasClasses) refineAtlasMatches(pending, classContext ?? [], atlasFaces, atlasClasses, atlasClassIcons ?? [], partial);
   return {learning, pending};
 }
 
