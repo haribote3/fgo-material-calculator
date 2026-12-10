@@ -1653,12 +1653,16 @@ try:
             preview=candidate_card.get_by_alt_text('スクショのスキルレベル').bounding_box()
             read_level=candidate_card.locator('.audit-values').bounding_box()
             assert portrait and name and preview and read_level
+            assert portrait['width'] > preview['width'] and preview['height'] > 0
             assert portrait['x']+portrait['width'] <= name['x']
             assert portrait['y'] < name['y']+name['height'] and name['y'] < portrait['y']+portrait['height']
             assert max(portrait['y']+portrait['height'],name['y']+name['height']) <= min(preview['y'],read_level['y'])
             assert preview['x']+preview['width'] <= read_level['x']
             assert preview['y'] < read_level['y']+read_level['height'] and read_level['y'] < preview['y']+preview['height']
             assert quick.evaluate('document.documentElement.scrollWidth===innerWidth')
+        candidate_card.get_by_role('button',name='スクショのスキルレベルを拡大').click()
+        expect(quick.locator('#auditZoom')).to_be_visible()
+        quick.locator('#auditZoomClose').click()
         candidate_editor=audit_repair(quick,candidate_card)
         candidate_editor.get_by_role('button',name='テスト140',exact=True).click()
         candidate_editor.get_by_role('button',name='2枠の候補 Lv.6').click()
