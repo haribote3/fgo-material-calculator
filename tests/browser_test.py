@@ -1,5 +1,5 @@
 """Browser integration test. No real FGO data, no external network."""
-import base64, functools, http.server, json, os, pathlib, re, struct, threading, zlib
+import base64, functools, hashlib, http.server, json, os, pathlib, re, struct, threading, zlib
 from playwright.sync_api import sync_playwright, expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 # Synthetic Japanese label, rendered once so browser CI needs no CJK font.
@@ -22,6 +22,9 @@ def png(variant=0,size=32):
     def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
     rows=b''.join(b'\0'+bytes(((x*7+y*3) if variant==0 else (x*3+y*7) if variant==1 else (x*7+y*3+11))%256 for x in range(size)) for y in range(size))
     return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',size,size,8,0,0,0,0))+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b'')
+
+def audit_image(page, filename):
+    return page.get_by_role('region',name=filename,exact=True)
 
 server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Quiet,directory=str(ROOT)))
 threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -947,10 +950,12 @@ try:
         verification.locator('#auditStartBlank').check()
         verification.locator('#auditScreenshots').set_input_files([synthetic,plain])
         expect(verification.locator('#auditStatus')).to_contain_text('2枚を追加')
-        expect(verification.locator('#auditDetection')).to_contain_text('通常スキルでカード')
-        expect(verification.locator('.audit-readout')).to_have_count(0)
-        verification.locator('#auditScreen').select_option('normal')
-        card=verification.locator('.audit-card').first
+        normal_section=audit_image(verification,synthetic['name'])
+        expect(normal_section.locator('[data-audit="detection"]')).to_contain_text('通常スキルでカード')
+        expect(normal_section.locator('.audit-readout:visible')).to_have_count(0)
+        normal_section.locator('[data-audit="screen"]').select_option('normal')
+        card=normal_section.locator('.audit-card').first
+        expect(card.locator('.audit-card-source')).to_have_text(synthetic['name'])
         expect(card.get_by_label('スキル1')).to_have_value('')
         servant_choice=verification.locator('#auditNames option[value="268 検証サーヴァント"]')
         expect(servant_choice).to_have_text('268 検証サーヴァント')
@@ -960,7 +965,7 @@ try:
         expect(card.get_by_label('スキル2')).to_be_focused()
         card.get_by_label('スキル2').fill('10')
         card.get_by_label('スキル2').press('Enter')
-        expect(verification.locator('#auditShowRead')).to_be_disabled()
+        expect(normal_section.locator('[data-audit="show-read"]')).to_be_disabled()
         assert verification.evaluate('document.documentElement.scrollWidth===innerWidth')
         with verification.expect_download() as exported_truth:
             verification.locator('#auditTruthOut').click()
@@ -997,14 +1002,18 @@ try:
         verification.locator('#auditTruthIn').set_input_files({'name':'truth.json','mimeType':'application/json','buffer':original_truth})
         expect(verification.locator('#auditStatus')).to_contain_text('1枚分')
         verification.locator('#auditScreenshots').set_input_files(synthetic)
-        expect(verification.locator('.audit-card').first.get_by_label('スキル1')).to_have_value('－')
-        expect(verification.locator('.audit-card').first.get_by_label('スキル2')).to_have_value('10')
+        expect(normal_section.locator('.audit-card').first.get_by_label('スキル1')).to_have_value('－')
+        expect(normal_section.locator('.audit-card').first.get_by_label('スキル2')).to_have_value('10')
         verification.locator('#auditScreenshots').set_input_files(sample)
-        expect(verification.locator('#auditCapture option')).to_have_count(2)
-        verification.locator('#auditScreen').select_option('append')
-        expect(verification.locator('#auditDetection')).to_contain_text('アペンドスキルでカード')
-        expect(verification.locator('.audit-card').first.get_by_label('スキル5')).to_be_enabled()
-        verification.locator('.audit-crop').first.click()
+        append_section=audit_image(verification,sample['name'])
+        expect(verification.locator('.audit-image')).to_have_count(2)
+        expect(normal_section.locator('.audit-card').first.get_by_label('スキル2')).to_have_value('10')
+        append_section.locator('[data-audit="screen"]').select_option('append')
+        expect(append_section.locator('[data-audit="detection"]')).to_contain_text('アペンドスキルでカード')
+        expect(append_section.locator('.audit-card').first.get_by_label('スキル5')).to_be_enabled()
+        expect(append_section.locator('.audit-card-source').first).to_have_text(sample['name'])
+        expect(verification.get_by_role('navigation',name='画像へ移動').get_by_role('link',name=sample['name'])).to_be_visible()
+        append_section.locator('.audit-crop').first.click()
         expect(verification.locator('#auditZoom')).to_be_visible()
         verification.get_by_role('button',name='閉じる').click()
         expect(verification.locator('#auditZoom')).not_to_be_visible()
@@ -1012,29 +1021,38 @@ try:
         # A correct zero balance is distinct from an empty quantity, and material OCR stays local.
         verification_items={'name':'verification-items.png','mimeType':'image/png','buffer':base64.b64decode(widescreen)}
         verification.locator('#auditScreenshots').set_input_files(verification_items)
-        expect(verification.locator('#auditDetection')).to_contain_text('素材所持数でカード')
-        expect(verification.locator('#auditScreen')).to_have_value('items')
+        item_section=audit_image(verification,verification_items['name'])
+        expect(item_section.locator('[data-audit="detection"]')).to_contain_text('素材所持数でカード')
+        expect(item_section.locator('[data-audit="screen"]')).to_have_value('items')
         expect(verification.locator('#auditMaterials option',has_text='架空の素材')).to_have_count(1)
-        item_card=verification.locator('.audit-card').first
+        item_card=item_section.locator('.audit-card').first
         expect(item_card.get_by_label('画像に写っている素材名')).to_have_value('架空の素材',timeout=25000)
         expect(item_card.get_by_label('画像に写っている所持数')).to_have_value('98')
-        expect(verification.locator('#auditCandidateStatus')).to_contain_text('名前 2/2件',timeout=25000)
+        expect(item_section.locator('[data-audit="candidate-status"]')).to_contain_text('名前 2/2件',timeout=25000)
         item_card.get_by_label('画像に写っている所持数').fill('0')
+        item_sha=hashlib.sha256(verification_items['buffer']).hexdigest()
+        draft_key=f'fgo-reading-draft-v1/{item_sha}'
+        assert verification.evaluate('key => localStorage.getItem(key)',draft_key) is None
+        legacy_draft=json.dumps({'answer':{'sha':item_sha,'screen':'items','split':'holdout','cards':[],'missed':0},
+                                 'pending':True,'cards':[]})
+        verification.evaluate('([key,value]) => localStorage.setItem(key,value)',[draft_key,legacy_draft])
         resumed_verification=workflow.new_page()
         resumed_verification.goto(origin+'/dist/verification.html')
         resumed_verification.locator('#auditScreenshots').set_input_files(verification_items)
-        expect(resumed_verification.locator('#auditStatus')).to_contain_text('1枚の入力を復元しました')
-        expect(resumed_verification.locator('.audit-card').first.get_by_label('画像に写っている所持数')).to_have_value('0')
+        expect(resumed_verification.locator('#auditStatus')).to_contain_text('1枚を追加')
+        expect(resumed_verification.locator('.audit-card').first.get_by_label('画像に写っている所持数')).to_have_value('98')
         expect(resumed_verification.locator('#auditTruthOut')).to_be_disabled()
+        assert resumed_verification.evaluate('key => localStorage.getItem(key)',draft_key)==legacy_draft
         resumed_verification.close()
-        verification.get_by_text('この画像の検証設定',exact=True).click()
-        verification.locator('#auditShowRead').check()
-        expect(verification.locator('.audit-readout').first).to_contain_text('素材名：架空の素材',timeout=25000)
-        expect(verification.locator('.audit-readout').first).to_contain_text('所持数：98')
+        item_section.get_by_text('この画像の検証設定',exact=True).click()
+        item_section.locator('[data-audit="show-read"]').check()
+        expect(item_section.locator('.audit-readout').first).to_contain_text('素材名：架空の素材',timeout=25000)
+        expect(item_section.locator('.audit-readout').first).to_contain_text('所持数：98')
+        expect(append_section.locator('.audit-readout:visible')).to_have_count(0)
         expect(item_card.get_by_label('画像に写っている所持数')).to_have_value('0')
         expect(verification.locator('#auditMaterials option',has_text='共通の素材')).to_have_count(2)
         selected_material=verification.locator('#auditMaterials option[value="共通の素材（No.703）"]')
-        chosen_field=verification.locator('.audit-card').nth(1).get_by_label('画像に写っている素材名')
+        chosen_field=item_section.locator('.audit-card').nth(1).get_by_label('画像に写っている素材名')
         chosen_field.fill('共通の素材')
         chosen_field.press('Tab')
         assert '同名の素材' in chosen_field.evaluate('input => input.validationMessage')
@@ -1044,7 +1062,7 @@ try:
         item_card.locator('.audit-confirm-card').click()
         expect(item_card.locator('.audit-confirm-card')).to_have_count(0)
         expect(chosen_field).to_have_value(selected_material.get_attribute('value'))
-        verification.locator('#auditConfirm').click()
+        item_section.locator('[data-audit="confirm"]').click()
         with verification.expect_download() as item_truth:
             verification.locator('#auditTruthOut').click()
         saved_images=json.loads(item_truth.value.path().read_bytes())['images']
@@ -1097,12 +1115,13 @@ try:
         verification.locator('#auditScreenshots').set_input_files({
             'name':'locked-append.png','mimeType':'image/png','buffer':base64.b64decode(locked_grid)
         })
-        expect(verification.locator('#auditScreen')).to_have_value('append')
-        locked_card=verification.locator('.audit-card').first
+        locked_section=audit_image(verification,'locked-append.png')
+        expect(locked_section.locator('[data-audit="screen"]')).to_have_value('append')
+        locked_card=locked_section.locator('.audit-card').first
         expect(locked_card.get_by_label('画像に写っているサーヴァント')).to_have_value('139 テスト139')
         expect(locked_card.get_by_label('スキル1')).to_have_value('－')
         expect(locked_card.get_by_alt_text('スクショのスキルレベル')).to_be_visible()
-        expect(verification.locator('.audit-card').last.get_by_label('スキル1')).to_have_value('')
+        expect(locked_section.locator('.audit-card').last.get_by_label('スキル1')).to_have_value('')
         assert verification.evaluate('document.documentElement.scrollWidth===innerWidth')
         # Built-in templates distinguish the footless numerals, a dash, and background on the default review page.
         ten_grid=verification.evaluate("""() => {
@@ -1158,23 +1177,38 @@ try:
             ctx.drawImage(canvas,205,182,128,142,205,460,128,142);
             return canvas.toDataURL().split(',')[1];
         }""")
+        assert verification.evaluate("""async data => {
+            const {inspectScreenshot,loadLearning}=await import('./workflow-images.js');
+            const {addOutlineExamples,trainOutlinedRow}=await import('./outlined-numbers.js');
+            const {readWorkflow,saveWorkflow}=await import('./workflow-data.js');
+            const file=new File([Uint8Array.from(atob(data),x=>x.charCodeAt(0))],'normal-numerals.png');
+            const sha='a'.repeat(64), {plan, learning}=await readWorkflow();
+            const pack=loadLearning(learning);
+            const {rows}=await inspectScreenshot(file,sha,pack,'normal');
+            pack.normal=addOutlineExamples(pack.normal,trainOutlinedRow(rows[1].outline,'normal',[4,4,0]));
+            const trained=await inspectScreenshot(file,sha,pack,'normal');
+            if (!trained.rows[1].values.includes(4)) return false;
+            await saveWorkflow(plan,pack);
+            return true;
+        }""",ten_grid)
         verification.locator('#auditScreenshots').set_input_files({
             'name':'normal-numerals.png','mimeType':'image/png','buffer':base64.b64decode(ten_grid)
         })
-        expect(verification.locator('#auditScreen')).to_have_value('normal')
-        expect(verification.locator('.audit-card')).to_have_count(15)
+        numerals=audit_image(verification,'normal-numerals.png')
+        expect(numerals.locator('[data-audit="screen"]')).to_have_value('normal')
+        expect(numerals.locator('.audit-card')).to_have_count(15)
         for slot,value in enumerate(['1','9','－'],1):
-            expect(verification.locator('.audit-card').first.get_by_label(f'スキル{slot}')).to_have_value('10')
-            expect(verification.locator('.audit-card').nth(1).get_by_label(f'スキル{slot}')).to_have_value(value)
-            expect(verification.locator('.audit-card').nth(2).get_by_label(f'スキル{slot}')).to_have_value('10')
-            expect(verification.locator('.audit-card').nth(6).get_by_label(f'スキル{slot}')).to_have_value('')
-            expect(verification.locator('.audit-card').last.get_by_label(f'スキル{slot}')).to_have_value('10')
+            expect(numerals.locator('.audit-card').first.get_by_label(f'スキル{slot}')).to_have_value('10')
+            expect(numerals.locator('.audit-card').nth(1).get_by_label(f'スキル{slot}')).to_have_value(value)
+            expect(numerals.locator('.audit-card').nth(2).get_by_label(f'スキル{slot}')).to_have_value('10')
+            expect(numerals.locator('.audit-card').nth(6).get_by_label(f'スキル{slot}')).to_have_value('')
+            expect(numerals.locator('.audit-card').last.get_by_label(f'スキル{slot}')).to_have_value('10')
         plan_before=verification.evaluate("""async () =>
             (await (await import('./workflow-data.js')).readWorkflow()).plan""")
-        named=verification.locator('.audit-card').first.get_by_label('画像に写っているサーヴァント')
+        named=numerals.locator('.audit-card').first.get_by_label('画像に写っているサーヴァント')
         named.fill('137')
         named.press('Tab')
-        verification.locator('#auditConfirm').click()
+        numerals.locator('[data-audit="confirm"]').click()
         # The planner already has a different file with the same card open.
         isolated=workflow.new_page()
         isolated.on('pageerror',lambda e:errors.append(str(e)))
@@ -1190,8 +1224,23 @@ try:
         expect(isolated.locator('#intakeStatus')).to_contain_text('1枚を追加')
         isolated.locator('#openReview').click()
         expect(isolated.locator('#reviewTable')).not_to_contain_text('テスト137')
-        verification.locator('#auditApplyAnswers').click()
-        expect(verification.locator('#auditApplyStatus')).to_contain_text('読み取り用データを登録しました',timeout=15000)
+        saved_examples=verification.evaluate("""async () =>
+            (await (await import('./verification-learning.js')).readVerifiedLearning())""")
+        with verification.expect_download() as exported_examples:
+            verification.locator('#auditExamplesOut').click()
+        expect(verification.locator('#auditApplyStatus')).to_contain_text('読み取り用データを書き出しました',timeout=15000)
+        samples=exported_examples.value.path().read_bytes()
+        assert verification.evaluate("""async () =>
+            (await (await import('./verification-learning.js')).readVerifiedLearning())""")==saved_examples
+        expect(isolated.locator('#reviewTable')).not_to_contain_text('テスト137')
+        settings_page=workflow.new_page()
+        settings_page.goto(origin+'/dist/index.html')
+        expect(settings_page.locator('#pick')).to_be_enabled()
+        settings_page.locator('#settings').click()
+        settings_page.locator('#readingExamplesIn').set_input_files({
+            'name':'examples.json','mimeType':'application/json','buffer':samples
+        })
+        expect(settings_page.locator('#readingExamplesStatus')).to_contain_text('読み取り用データを適用しました')
         expect(isolated.locator('#reviewTable')).to_contain_text('テスト137',timeout=15000)
         verified=verification.evaluate("""async () =>
             (await (await import('./verification-learning.js')).readVerifiedLearning())""")
@@ -1200,13 +1249,7 @@ try:
         assert all(ref['sourceSha256']!=training_sha for ref in verified['servants'])
         assert {example['level'] for example in verified['normal']['examples']} >= {0,1,9,10}
         assert {ref['id'] for ref in verified['items']} >= {'701','703'}
-        samples={'kind':'fgo-recognition-examples','schemaVersion':1,'learning':verified}
-        verification.locator('#auditExamplesIn').set_input_files({
-            'name':'examples.json','mimeType':'application/json','buffer':json.dumps(samples).encode()
-        })
-        expect(verification.locator('#auditStatus')).to_contain_text('読み取り用データを適用しました')
-        assert verification.evaluate("""async () =>
-            (await (await import('./verification-learning.js')).readVerifiedLearning())""")==verified
+        settings_page.close()
         assert verification.evaluate("""async () =>
             (await (await import('./workflow-data.js')).readWorkflow()).plan""")==plan_before
         # A newly loaded planner also uses the stored references.
@@ -1219,11 +1262,37 @@ try:
         expect(isolated.locator('#intakeStatus')).to_contain_text('1枚を追加')
         isolated.locator('#openReview').click()
         expect(isolated.locator('#reviewTable')).to_contain_text('テスト137',timeout=15000)
-        print('PASS verified answers update already imported faces across tabs and persist for later imports')
+        print('PASS verifier ignores saved digit examples and drafts; explicit main import updates faces across tabs')
         def duplicate_grid(index):
             block=b'tEXt'+f'test\0bulk screenshot {index}'.encode()
             buffer=data[:-12]+struct.pack('>I',len(block)-4)+block+struct.pack('>I',zlib.crc32(block)&0xffffffff)+data[-12:]
             return {'name':f'batch-{index}.png','mimeType':'image/png','buffer':buffer}
+        unified=workflow.new_page()
+        unified.set_viewport_size({'width':375,'height':812})
+        unified.goto(origin+'/dist/verification.html')
+        last_filename='source-'+'longfilename'*7+'.png'
+        verification_batch=[duplicate_grid(index) for index in range(14)]
+        verification_batch[-1]['name']=last_filename
+        unified.locator('#auditScreenshots').set_input_files(verification_batch)
+        expect(unified.locator('.audit-image')).to_have_count(14,timeout=60000)
+        expect(unified.locator('.audit-card')).to_have_count(14*15)
+        first_field=audit_image(unified,'batch-0.png').locator('.audit-card').first.get_by_label('スキル1')
+        first_field.fill('3')
+        first_field.evaluate('(field) => { window.previousImageField = field; }')
+        unified.get_by_role('link',name=last_filename,exact=True).click()
+        last_section=audit_image(unified,last_filename)
+        expect(last_section.locator('.audit-card-source').first).to_have_text(last_filename)
+        last_section.locator('[data-audit="confirm"]').click()
+        expect(first_field).to_have_value('3')
+        assert first_field.evaluate('field => field === window.previousImageField')
+        assert unified.evaluate('document.documentElement.scrollWidth===innerWidth')
+        with unified.expect_download() as selected_truth:
+            unified.locator('#auditTruthOut').click()
+        assert [image['sha'] for image in json.loads(selected_truth.value.path().read_bytes())['images']]==[
+            hashlib.sha256(verification_batch[-1]['buffer']).hexdigest()
+        ]
+        unified.close()
+        print('PASS 14 images share one verification page, with filenames and confirmation scoped to each image')
         with isolated.expect_file_chooser() as bulk:
             isolated.locator('#moreScreenshots').click()
         bulk.value.set_files([duplicate_grid(index) for index in range(14)])

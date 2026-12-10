@@ -1,5 +1,5 @@
 import { calculate, emptyPlan, materialTier, materialUses, normalizeAtlasServant, validatePlan, type Catalog, type Individual, type Level, type MaterialTier, type Plan, type Servant } from './material-core.js';
-import { openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
+import { openPlannerDb, PLANNER_ENTRY, PLANNER_STORE, VERIFIED_LEARNING_ENTRY, WORKFLOW_ENTRY } from './planner-storage.js';
 export const API = 'https://api.atlasacademy.io';
 export const skillModes = ['normal', 'append'] as const;
 export type SkillMode = typeof skillModes[number];
@@ -68,7 +68,6 @@ export function atlasFaceCollectionNo(asset: string, people: NamedEntry[]) {
   const collectionNos = people.filter(person => person.atlasIds?.includes(asset.slice(0, -1))).map(person => person.id);
   return collectionNos.length === 1 ? collectionNos[0] : undefined;
 }
-const SAVE_KEY = 'skill-workflow-v1';
 export function newServant(collectionNo: string): Individual {
   return { individualId: `svt-${collectionNo}`, collectionNo, normal: [1, 1, 1], append: [1, 1, 1, 1, 1], normalTargets: [10, 10, 10], appendTargets: [10, 10, 10, 10, 10] };
 }
@@ -257,7 +256,7 @@ export async function readWorkflow(): Promise<{
         plan: unknown;
       } | undefined;
     }>((resolve, reject) => {
-      const entry = store.get(SAVE_KEY), legacy = store.get(PLANNER_ENTRY);
+      const entry = store.get(WORKFLOW_ENTRY), legacy = store.get(PLANNER_ENTRY);
       store.transaction.oncomplete = () => resolve({ entry: entry.result, legacy: legacy.result });
       store.transaction.onabort = () => reject(store.transaction.error);
     });
@@ -278,7 +277,7 @@ export async function saveWorkflow(plan: Plan, learning: unknown, resetVerifiedL
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
       const store = tx.objectStore(PLANNER_STORE);
-      store.put({ plan, learning, scope }, SAVE_KEY);
+      store.put({ plan, learning, scope }, WORKFLOW_ENTRY);
       if (resetVerifiedLearning) {
         const read = store.get(VERIFIED_LEARNING_ENTRY);
         read.onsuccess = () => {

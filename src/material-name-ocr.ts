@@ -124,7 +124,7 @@ export async function readMaterialName(worker: Awaited<ReturnType<typeof startMa
 }
 
 const asset = (filename: string) => new URL(filename, import.meta.url).href;
-export async function startMaterialNameOcr() {
+export async function startMaterialNameOcr(cacheMethod?: Tesseract.WorkerOptions['cacheMethod']) {
   const {default: engine} = (await import(asset('./ocr-engine.js'))) as {default: typeof Tesseract};
   // The runtime reports a failed language download through errorHandler before a worker is returned.
   const worker = await new Promise<Tesseract.Worker>((resolve, reject) => {
@@ -132,6 +132,7 @@ export async function startMaterialNameOcr() {
       workerPath: asset('./ocr-worker.js'),
       corePath: asset('./ocr-core.js'),
       langPath: asset('./'),
+      cacheMethod,
       workerBlobURL: false,
       errorHandler: reject,
     }).then(resolve, reject);

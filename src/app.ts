@@ -4,7 +4,7 @@ import { isId } from './recognition-core.js';
 import { AtlasData, applySkillReadings, atlasFaceCollectionNo, classifyFaceFilename, highestSkillLevels, newServant, readWorkflow, saveWorkflow, servantClassRank, servantDirectoryLabels, servantDisplayName, servantLabel, skillModes, slotCount, workflowPlan, type NamedEntry, type Result, type SkillMode, type SkillScope } from './workflow-data.js';
 import { emptyLearning, faceIconReference, inspectScreenshot, keepFaceLearning, learnRow, loadLearning, mergeLearning, savedServantReferences, type Capture, type Reading } from './workflow-images.js';
 import { reviewInWorker, smallReading } from './review-work.js';
-import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
+import { applyVerifiedLearning, parseRecognitionExamples, readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import { combineMaterialNames, materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import { atlasFaceCacheReady, atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
@@ -1509,6 +1509,25 @@ on('backupOut', 'click', () => downloadJson(plan, 'fgo-skill-plan.json'));
 on('backupPick', 'click', () => el('backupIn').click());
 on('servantRefsOut', 'click', () => downloadJson(savedServantReferences(recognitionLearning()), 'fgo-servant-references.json'));
 on('servantRefsPick', 'click', () => el('servantRefsIn').click());
+on('readingExamplesPick', 'click', () => el('readingExamplesIn').click());
+on('readingExamplesIn', 'change', async () => {
+  const input = el<HTMLInputElement>('readingExamplesIn'), file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 12 * 1024 * 1024) throw new Error('JSONは12 MiB以内です。');
+    const examples = parseRecognitionExamples(JSON.parse(await file.text()));
+    await applyVerifiedLearning(examples);
+    await refreshVerifiedLearning();
+    if (typeof BroadcastChannel === 'undefined' && (examples.servants.length || examples.legacyServants.length)) {
+      servantRefreshPending = true;
+      void refreshLoadedServantNames();
+    }
+    setStatus('readingExamplesStatus', '読み取り用データを適用しました。');
+  } catch (error) {
+    setStatus('readingExamplesStatus', errorText(error), true);
+  }
+});
 async function addServantReferences(incoming: ServantReferences, epoch = reviewEpoch) {
   await backgroundReview;
   if (epoch !== reviewEpoch) return;
@@ -1619,6 +1638,7 @@ on('deleteSaved', 'click', () => {
   appliedRows = new WeakSet();
   dirty(true);
   setStatus('servantRefsStatus', '');
+  setStatus('readingExamplesStatus', '');
   void saving.then(() => setStatus('settingsStatus', '保存データを削除しました。'), () => setStatus('settingsStatus', '保存データを削除できませんでした。', true));
   renderCaptures();
   showView('import');

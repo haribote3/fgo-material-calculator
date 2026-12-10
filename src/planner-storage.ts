@@ -2,6 +2,7 @@ import { validateCatalog, type Catalog } from './material-core.js';
 
 export const PLANNER_STORE = 'state';
 export const PLANNER_ENTRY = 'current';
+export const WORKFLOW_ENTRY = 'skill-workflow-v1';
 export const VERIFIED_LEARNING_ENTRY = 'workflow-verified-learning';
 export const ATLAS_FACE_CACHE_PREFIX = 'workflow-atlas-face-v1/';
 export const atlasFaceCacheKeys = () => IDBKeyRange.bound(ATLAS_FACE_CACHE_PREFIX, ATLAS_FACE_CACHE_PREFIX + '\uffff');

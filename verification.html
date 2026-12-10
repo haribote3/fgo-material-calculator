@@ -17,10 +17,9 @@
       <label class="label-wrap audit-upload"><span>スクショを追加</span><input id="auditScreenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
       <div class="row-actions">
         <button id="auditTruthPick" class="quiet" type="button">保存した入力を開く</button>
-        <button id="auditExamplesPick" class="secondary" type="button">読み取り用データをこのブラウザに適用</button>
       </div>
       <input id="auditTruthIn" type="file" accept=".json,application/json" hidden>
-      <input id="auditExamplesIn" type="file" accept=".json,application/json" hidden>
+      <p class="status">検証の入力はこのページを閉じるまで保持します。顔見本は引き続き利用できます。</p>
       <p id="auditStatus" class="status" role="status"></p>
       <details class="audit-options">
         <summary>照合・検証の設定</summary>
@@ -32,49 +31,45 @@
       </details>
     </div>
     <section id="auditReview" aria-label="カードごとの正解" hidden>
-      <div class="panel audit-settings">
-        <div class="audit-settings-main">
-          <div class="audit-image-select">
-            <label class="label-wrap" for="auditCapture">確認する画像</label>
-            <div class="audit-navigation">
-              <button id="auditPrev" type="button" class="quiet" aria-label="前の画像">‹</button>
-              <select id="auditCapture"></select>
-              <button id="auditNext" type="button" class="quiet" aria-label="次の画像">›</button>
-            </div>
-          </div>
-          <label class="label-wrap"><span>画像に写っている画面</span><select id="auditScreen">
+      <nav id="auditJump" class="audit-jump" aria-label="画像へ移動" hidden></nav>
+      <p id="auditMaterialStatus" class="status" role="status" hidden></p>
+      <div id="auditImages"></div>
+      <datalist id="auditNames"></datalist>
+      <datalist id="auditMaterials"></datalist>
+    </section>
+    <template id="auditImageTemplate">
+      <section class="audit-image">
+        <div class="panel audit-settings">
+          <h2 class="audit-image-name"></h2>
+          <label class="label-wrap"><span>画像に写っている画面</span><select data-audit="screen">
             <option value="">選んでください</option><option value="normal">通常スキル一覧</option>
             <option value="append">アペンドスキル一覧</option><option value="exchange">アペンド切り替え画面</option>
             <option value="items">マイルームの素材所持数一覧</option>
           </select></label>
+          <details class="audit-options">
+            <summary>この画像の検証設定</summary>
+            <div class="audit-settings-main">
+              <label class="label-wrap"><span>入力方法</span><select data-audit="split"><option value="tuning">読み取った候補を確認・修正</option><option value="holdout">空欄から入力して精度を測る</option></select></label>
+              <label class="label-wrap"><span>一覧に出なかったカード数</span><input data-audit="missed" type="number" inputmode="numeric" min="0" max="100" step="1" value="0"></label>
+            </div>
+            <div class="row-actions">
+              <label><input data-audit="show-read" type="checkbox">元の読み取り結果を表示</label>
+              <button data-audit="retry" type="button" class="quiet">この画面として読み直す</button>
+            </div>
+          </details>
+          <details class="audit-original"><summary>画像全体を見る</summary><img alt="" loading="lazy" decoding="async"></details>
         </div>
-        <details class="audit-options">
-          <summary>この画像の検証設定</summary>
-          <div class="audit-settings-main">
-            <label class="label-wrap"><span>入力方法</span><select id="auditSplit"><option value="tuning">読み取った候補を確認・修正</option><option value="holdout">空欄から入力して精度を測る</option></select></label>
-            <label class="label-wrap"><span>一覧に出なかったカード数</span><input id="auditMissed" type="number" inputmode="numeric" min="0" max="100" step="1" value="0"></label>
-          </div>
-          <div class="row-actions">
-            <label><input id="auditShowRead" type="checkbox">元の読み取り結果を表示</label>
-            <button id="auditRetry" type="button" class="quiet">この画面として読み直す</button>
-          </div>
-        </details>
-        <details class="audit-original"><summary>画像全体を見る</summary><img id="auditPreview" alt="取り込んだスクリーンショット"></details>
-      </div>
-      <div class="audit-review-heading">
-        <h2>カードを確認</h2>
-        <p id="auditDetection" class="status" role="status"></p>
-        <p id="auditCandidateStatus" class="status" role="status"></p>
-        <p id="auditMaterialStatus" class="status" role="status" hidden></p>
-        <p id="auditEntryHelp" class="status"></p>
-      </div>
-      <div id="auditCards" class="audit-cards"></div>
-      <div id="auditConfirmRow" class="row-actions audit-confirm" hidden>
-        <button id="auditConfirm" type="button">この画像の入力を確定</button>
-      </div>
-      <datalist id="auditNames"></datalist>
-      <datalist id="auditMaterials"></datalist>
-    </section>
+        <div class="audit-review-heading">
+          <p data-audit="detection" class="status" role="status"></p>
+          <p data-audit="candidate-status" class="status" role="status"></p>
+          <p data-audit="entry-help" class="status"></p>
+        </div>
+        <div class="audit-cards"></div>
+        <div class="row-actions audit-confirm" hidden>
+          <button data-audit="confirm" type="button">この画像の入力を確定</button>
+        </div>
+      </section>
+    </template>
     <section class="panel audit-summary" aria-labelledby="auditSummaryTitle">
       <h2 id="auditSummaryTitle">入力した値との比較</h2>
       <div id="auditSummary"></div>
@@ -82,7 +77,7 @@
         <button id="auditTruthOut" type="button" class="secondary" disabled>入力した正解を保存</button>
         <button id="auditReportOut" type="button" class="secondary" disabled>自動で読み取った値を保存</button>
         <button id="auditSummaryOut" type="button" class="quiet" disabled>比較結果を保存</button>
-        <button id="auditApplyAnswers" type="button" disabled>正解を読み取りに反映</button>
+        <button id="auditExamplesOut" type="button" disabled>読み取り用データを書き出す</button>
       </div>
       <details id="auditBaselineOptions" class="audit-options">
         <summary>前回の読み取り結果と比較</summary>
@@ -91,8 +86,7 @@
         <div id="auditBaseline"></div>
       </details>
       <p id="auditApplyStatus" class="status" role="status" hidden></p>
-      <p>正解と元の画像を開くと、読み取りの見本としてこのブラウザに保存できます。</p>
-      <p>入力はこのブラウザに自動保存します。同じ画像を開くと再開できます。確定分はまとめてJSONに保存できます。</p>
+      <p>読み取り用データを反映するときは、書き出したJSONを本体の設定で開きます。</p>
     </section>
   </main>
   <dialog id="auditZoom" class="audit-zoom">

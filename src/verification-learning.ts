@@ -1,6 +1,7 @@
-import { openPlannerDb, PLANNER_STORE, VERIFIED_LEARNING_ENTRY } from './planner-storage.js';
+import { openPlannerDb, PLANNER_STORE, VERIFIED_LEARNING_ENTRY, WORKFLOW_ENTRY } from './planner-storage.js';
+import { emptyServantReferences, validateServantReferences } from './servant-references.js';
 import { alignCards, type AnswerSheet } from './verification-core.js';
-import { learnRow, loadLearning, mergeLearning, parseLearning, type Capture, type Learning } from './workflow-images.js';
+import { emptyLearning, learnRow, loadLearning, mergeLearning, parseLearning, savedServantReferences, type Capture, type Learning } from './workflow-images.js';
 
 export const verifiedServantUpdates = 'fgo-verified-servant-updates';
 
@@ -29,6 +30,32 @@ export function parseRecognitionExamples(value: unknown) {
   if (file?.kind !== 'fgo-recognition-examples' || file.schemaVersion !== 1)
     throw new Error('読み取り用データのJSONを選んでください。');
   return parseLearning(file.learning);
+}
+
+export async function readVerificationFaces() {
+  function faceLearning(value: unknown): Learning {
+    const saved = value as Partial<Learning> | undefined;
+    try {
+      const faces = validateServantReferences({...emptyServantReferences(), centered: saved?.servants ?? [], legacy: saved?.legacyServants ?? []});
+      return {...emptyLearning(), servants: faces.centered, legacyServants: faces.legacy};
+    } catch {
+      return emptyLearning();
+    }
+  }
+  const db = await openPlannerDb();
+  try {
+    return await new Promise<ReturnType<typeof savedServantReferences>>((resolve, reject) => {
+      const tx = db.transaction(PLANNER_STORE, 'readonly');
+      const store = tx.objectStore(PLANNER_STORE);
+      const workflow = store.get(WORKFLOW_ENTRY);
+      const verified = store.get(VERIFIED_LEARNING_ENTRY);
+      tx.oncomplete = () => resolve(savedServantReferences(mergeLearning(
+        faceLearning(verified.result), faceLearning(workflow.result?.learning))));
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function readVerifiedLearning() {
