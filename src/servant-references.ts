@@ -160,6 +160,11 @@ export function suggestServant(features: PortraitFeatures, pack: ServantReferenc
           ...(best.distance <= .11 && next && next.distance - best.distance >= .05 ? {atlasAnchor: best.id} : {})};
     }
     if (best) {
+      // A missing face elsewhere in the catalogue raises the automatic threshold.
+      // Two agreeing eye crops can still offer a candidate for manual confirmation.
+      if (partialAtlas && next && best.distance <= .15 && next.distance - best.distance >= .03 &&
+          !candidates.includes(best.id) && confirmsAlignedFace(features, atlasFaces.filter(ref => ref.id === best.id), atlasFaces))
+        candidates.push(best.id);
       const atlasNear = best.distance <= cutoff ? best.id : undefined;
       const atlasClosest = features.alignedRegions && best.distance <= .18 ? best.id : undefined;
       if (atlasNear || atlasClosest) return {id, candidates,

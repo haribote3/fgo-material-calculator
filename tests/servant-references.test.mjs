@@ -158,6 +158,20 @@ test('the Atlas gallery allows unambiguous matches in calculations and preserves
   assert.deepEqual(suggestServant(portrait, pack), {id:'8', candidates:['8']});
 });
 
+test('an incomplete Atlas gallery keeps a well-aligned face available for manual confirmation', () => {
+  const detail = (bits, base) => ({...feature(bits, base), rgb:Array.from({length:192}, (_, i) => base + i % 24)});
+  const close = detail(14, 44), other = detail(6, 86), original = detail(0, 20);
+  const portrait = {centered:original, legacy:original, alignedRegions:[close, close]};
+  const pack = {...emptyServantReferences(), centered:[
+    ref('359', ATLAS_PILOT_VARIANT_PREFIX+'359', close), ref('284', ATLAS_PILOT_VARIANT_PREFIX+'284', other),
+  ]};
+  const candidate = suggestServant(portrait, pack, true);
+  assert.equal(candidate.id, '');
+  assert.equal(candidate.suggestedCode, undefined);
+  assert.deepEqual(candidate.candidates, ['359']);
+  assert.deepEqual(suggestServant({...portrait, alignedRegions:[close, other]}, pack, true).candidates, []);
+});
+
 test('normal maxed cards compensate for a dark overlay when comparing Atlas faces', () => {
   const bright = {...close, rgb: Array.from({length:192}, (_, i) => 108 + (i % 24) * 5)};
   const dim = {...bright, rgb: bright.rgb.map(value => Math.round(value / 2.4))};
