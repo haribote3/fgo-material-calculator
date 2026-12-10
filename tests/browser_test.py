@@ -1479,6 +1479,46 @@ try:
         fallback_workflow.close()
         print('PASS Atlas matches calculate without selecting a name, even with the name API unavailable')
 
+        # The checker can finish filling the shared face cache after the main page's download fails.
+        shared_workflow=b.new_context(viewport={'width':390,'height':844})
+        faces_unavailable=True
+        def shared_route(route):
+            if faces_unavailable and route.request.url.startswith(face_root):
+                route.abort()
+            else:
+                app_route(route)
+        shared_workflow.route('**/*',shared_route)
+        shared_main=shared_workflow.new_page()
+        shared_main.goto(origin+'/dist/index.html')
+        expect(shared_main.locator('#pick')).to_be_enabled()
+        shared_main.locator('#screenshots').set_input_files(synthetic)
+        expect(shared_main.locator('#openReview')).to_be_enabled()
+        shared_main.locator('#openReview').click()
+        expect(shared_main.locator('#atlasFaceRetry')).to_be_visible()
+        shared_main.locator('#reviewTabs [data-kind="normal"]').click()
+        shared_main.locator('#reviewTable .table-row-button').first.click()
+        edit=shared_main.locator('#rowEditor')
+        name=edit.get_by_label('サーヴァント',exact=True)
+        level=edit.get_by_label('通常スキル 1',exact=True)
+        name.fill('手入力')
+        level.select_option('7')
+        candidate=edit.get_by_role('button',name='弓 カタログの名前',exact=True)
+        expect(candidate).to_have_count(0)
+        faces_unavailable=False
+        atlas_faces[face_root+variants[-1]]=base64.b64decode(matching_atlas_face)
+        shared_check=shared_workflow.new_page()
+        shared_check.goto(origin+'/dist/verification.html')
+        shared_check.locator('#auditScreenshots').set_input_files(synthetic)
+        expect(shared_check.locator('.audit-candidates').get_by_role('button',name='カタログの名前').first).to_be_visible()
+        expect(candidate).to_be_visible()
+        expect(name).to_have_value('手入力')
+        expect(level).to_have_value('7')
+        candidate.click()
+        expect(name).to_have_value('カタログの名前')
+        expect(level).to_have_value('7')
+        shared_workflow.close()
+        print('PASS checker cache recovery refreshes candidates in the open main editor and keeps manual edits')
+
         atlas_directory_blocked=False
         quick_workflow=b.new_context(viewport={'width':375,'height':812},accept_downloads=True)
         quick_workflow.route('**/*',app_route)

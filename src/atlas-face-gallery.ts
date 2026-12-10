@@ -6,6 +6,7 @@ import { faceIconReference } from './workflow-images.js';
 
 const assetRoot = 'https://static.atlasacademy.io/JP/Faces/';
 const maxBytes = 4 * 1024 * 1024;
+export const atlasFaceCacheReady = 'fgo-atlas-face-cache-ready';
 type CachedFace = Pick<Reference, 'sourceSha256' | 'feature'> & { filename: string };
 export type FaceProgress = { finished: number; total: number; missing: number; people?: NamedEntry[] };
 

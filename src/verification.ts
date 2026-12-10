@@ -3,7 +3,7 @@ import { isId } from './recognition-core.js';
 import { emptyServantReferences, validateServantReferences } from './servant-references.js';
 import { combineMaterialNames, materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
 import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
-import { atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
+import { atlasFaceCacheReady, atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
 import { reviewInWorker, smallReading } from './review-work.js';
 import { loadAtlasClassIcons } from './servant-class.js';
 import { AtlasData, readWorkflow, servantDisplayName } from './workflow-data.js';
@@ -743,6 +743,11 @@ async function readFaceGallery() {
         if (classLabel) atlasClasses[id] = classLabel;
       }
     }, request.signal);
+    if (!faces.missing && typeof BroadcastChannel !== 'undefined') {
+      const cacheReady = new BroadcastChannel(atlasFaceCacheReady);
+      cacheReady.postMessage(null);
+      cacheReady.close();
+    }
     return {atlasFaces: faces.references, atlasFacesPartial: faces.partial, atlasClasses, atlasClassIcons: await atlasClassIcons};
   } finally {
     classRequest.abort();

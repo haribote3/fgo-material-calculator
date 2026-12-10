@@ -7,7 +7,7 @@ import { reviewInWorker, smallReading } from './review-work.js';
 import { readVerifiedLearning, verifiedServantUpdates } from './verification-learning.js';
 import { emptyServantReferences, mergeServantReferences, validateServantReferences, type ServantReferences } from './servant-references.js';
 import { combineMaterialNames, materialNameMatches, readMaterialName, startMaterialNameOcr } from './material-name-ocr.js';
-import { atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
+import { atlasFaceCacheReady, atlasFaceGalleryInWorker } from './atlas-face-gallery.js';
 import { loadAtlasClassIcons, type AtlasClassIcon } from './servant-class.js';
 import { loadMaterialIcons, matchMaterialIcon } from './atlas-material-icons.js';
 import type { Reference } from './recognition-core.js';
@@ -262,6 +262,7 @@ function renderFaceStatus() {
   prepare.disabled = !!atlasFaceRequest || !!atlasFaces.length && !atlasFaceRetryNeeded;
   prepare.textContent = atlasFaceRequest ? '顔見本を準備中' : atlasFaceRetryNeeded ? '顔見本を再取得' :
     atlasFaces.length ? '顔見本を準備済み' : '顔見本を先に準備';
+  if (editor.open) refreshEditorName?.();
 }
 function atlasFaceStatus(message: string, retry = false) {
   atlasFaceMessage = message;
@@ -322,6 +323,7 @@ function matchAtlasFaces(rows = allRows()) {
 }
 function dirty(clearVerifiedLearning = false) { revision++; result = null; save(clearVerifiedLearning); }
 function refreshReadingView() {
+  if (editor.open) refreshEditorName?.();
   if (view === 'review') showReview();
   else refreshReviewIndicators();
   if (view === 'goals' && !el('goals').contains(document.activeElement)) renderGoals();
@@ -646,7 +648,7 @@ async function scanItemNames(pending: ItemReading[]) {
   }
 }
 
-function directoryPicker(items: boolean, initialCode = '') {
+function directoryPicker(items: boolean) {
   const label = items ? '素材' : 'サーヴァント';
   const names = items ? materials : people;
   const input = node('input');
@@ -658,8 +660,8 @@ function directoryPicker(items: boolean, initialCode = '') {
   const fields = [labelled(label, input), labelled(`${label}の候補`, choices)];
   const normalize = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase();
   let list: NamedEntry[] = [];
-  let selectedCode = initialCode;
-  input.value = names.get(initialCode) ?? (items ? '' : initialCode);
+  let selectedCode = '';
+  let edited = false;
   const choiceLabel = (entry: NamedEntry) => items ? entry.name : peopleLabels.get(entry.id) ?? servantLabel(entry);
   const draw = (entries: NamedEntry[], emptyLabel = '該当する候補がありません') => {
     choices.replaceChildren(...entries.map(entry => new Option(choiceLabel(entry), entry.id)));
@@ -676,6 +678,7 @@ function directoryPicker(items: boolean, initialCode = '') {
   };
   draw([], '読み込み中…');
   input.oninput = () => {
+    edited = true;
     selectedCode = '';
     filter();
   };
@@ -684,10 +687,15 @@ function directoryPicker(items: boolean, initialCode = '') {
     choices.value = id;
     input.value = names.get(id) ?? (items ? '' : id);
   };
-  choices.onchange = () => choose(choices.value);
+  const select = (id: string) => {
+    edited = true;
+    choose(id);
+  };
+  choices.onchange = () => select(choices.value);
   return {
     fields,
-    choose,
+    choose: select,
+    suggest(id: string) { if (!edited) choose(id); },
     async load() {
       try {
         list = await loadDirectory(items).catch(error => {
@@ -944,6 +952,8 @@ function renderReview() {
   syncScope();
 }
 let editorSubmit: ((event: SubmitEvent) => void) | undefined;
+let refreshEditorName: (() => void) | undefined;
+editor.addEventListener('close', () => { if (!editor.open) refreshEditorName = undefined; });
 function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], onConfirmed?: () => void) {
   const item = batch[0].screen === 'items';
   const fields = el('editFields'), preview = el('editPreview');
@@ -964,14 +974,29 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
       full.append(node('summary', 'カード全体・ファイル情報'), image, node('p', active.source));
       preview.replaceChildren(thumbs, full);
     } else preview.replaceChildren(image, node('p', active.source));
-    const ids = active.verified ? [] : (active.screen === 'items' ? active.materialCandidateIds : active.candidateIds) ?? [];
-    const picker = directoryPicker(item, recognizedCode(active) || ids[0]);
+    const picker = directoryPicker(item);
     const displayFields: HTMLElement[] = [];
     const candidates = node('div');
+    candidates.setAttribute('aria-live', 'polite');
+    let priorCandidates = '';
     const drawCandidates = () => {
-      const actions = node('div', '', 'row-actions');
-      actions.append(...ids.map(id => button(nameOf(id, item), () => picker.choose(id), 'secondary')));
-      candidates.replaceChildren(node('h3', item ? '素材名の読み取り候補' : 'サーヴァントの読み取り候補'), actions);
+      const recognized = recognizedCode(active);
+      const ids = active.verified ? [] : active.screen === 'items' ? active.materialCandidateIds ?? [] :
+        [...new Set([recognized, ...(active.candidateIds ?? [])])].filter(Boolean).slice(0, 3);
+      const options = ids.map(id => [id, nameOf(id, item)] as const);
+      const loading = !item && !ids.length && !recognized && !!(atlasFaceRequest || servantRefreshRunning);
+      const signature = JSON.stringify([recognized, options, loading]);
+      if (signature === priorCandidates) return;
+      priorCandidates = signature;
+      if (options.length) {
+        const actions = node('div', '', 'row-actions');
+        actions.append(...options.map(([id, title]) => button(title, () => picker.choose(id), 'secondary')));
+        candidates.replaceChildren(node('h3', item ? '素材名の読み取り候補' : 'サーヴァントの読み取り候補'), actions);
+      } else {
+        candidates.replaceChildren(loading ? node('p', 'サーヴァント名を照合中…', 'status') : '');
+      }
+      candidates.hidden = !options.length && !loading;
+      picker.suggest(recognized || ids[0] || '');
     };
     if (batch.length > 1) {
       const pick = node('select');
@@ -980,11 +1005,9 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
       pick.onchange = () => { active = batch[Number(pick.value)]; redraw(); };
       displayFields.push(labelled('確認する画像', pick));
     }
-    if (ids.length) {
-      drawCandidates();
-      displayFields.push(candidates);
-    }
-    displayFields.push(...picker.fields);
+    refreshEditorName = drawCandidates;
+    drawCandidates();
+    displayFields.push(candidates, ...picker.fields);
     const number = node('input');
     number.type = 'number';
     number.min = '0';
@@ -1042,7 +1065,7 @@ function showEditor(batch: Reading[], onSaved?: () => void, initial = batch[0], 
         setStatus('editStatus', errorText(error), true);
       }
     };
-    void picker.load().then(() => { if (ids.length && candidates.isConnected) drawCandidates(); });
+    void picker.load().then(() => { if (candidates.isConnected) drawCandidates(); });
   };
   redraw();
   editor.showModal();
@@ -1105,6 +1128,7 @@ function renderGoals() {
   }));
 }
 function addPerson() {
+  refreshEditorName = undefined;
   const fields = el('editFields'), preview = el('editPreview');
   const picker = directoryPicker(false);
   el('editorTitle').textContent = 'サーヴァントを追加';
@@ -1605,6 +1629,10 @@ if (typeof BroadcastChannel !== 'undefined') {
   updates.onmessage = () => {
     servantRefreshPending = true;
     void refreshLoadedServantNames();
+  };
+  const cacheReady = new BroadcastChannel(atlasFaceCacheReady);
+  cacheReady.onmessage = () => {
+    if (atlasFaceRetryNeeded) void loadAtlasFaces();
   };
 }
 (async () => {
