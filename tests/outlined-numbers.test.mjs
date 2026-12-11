@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  addOutlineExamples, emptyOutlinePack, hasNormalNineTail, trainOutlinedRow, suggestOutlinedRow,
+  addOutlineExamples, emptyOutlinePack, hasNormalNineTail, recheckNormalMiddleNine, trainOutlinedRow, suggestOutlinedRow,
   validateOutlinePack, outlinedPixels, emptyOutlineCoins, suggestOutlinedCoins, validateOutlineCoins, addOutlinedCoins, trainOutlinedCoins,
 } from '../dist/outlined-numbers.js';
 
@@ -68,6 +68,19 @@ function goldLoops(upper, lower, {smallUpper = false, ink = [241, 217, 91, 255]}
   }
   return {width, height, data};
 }
+
+test('a normal middle nine is confirmed only when nearby source crops agree', () => {
+  const eight = goldLoops(true, true);
+  const nine = goldLoops(true, false);
+  const blank = goldLoops(false, false);
+  for (let y = 24; y < 32; y++) for (let x = 22; x < 26; x++)
+    nine.data.set([245, 220, 98, 255], (y * nine.width + x) * 4);
+
+  assert.equal(recheckNormalMiddleNine((_x, y) => y === 84 ? eight : blank, 85, 87), 8);
+  assert.equal(recheckNormalMiddleNine(() => nine, 85, 87), 9);
+  assert.equal(recheckNormalMiddleNine((_x, y) => y === 87 ? nine : eight, 85, 87), null);
+  assert.equal(recheckNormalMiddleNine(() => blank, 85, 87), null);
+});
 
 test('original normal skill glyphs can correct confident 5 and 9 lookalikes', () => {
   const query = mask([9, 9, 9]);

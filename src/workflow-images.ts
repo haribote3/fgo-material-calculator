@@ -2,7 +2,7 @@ import { CONFIG, detectScreenLayout, H, W, type Screen } from './layout-core.js'
 import { addLocalReference, imageDigest, localImageFeature } from './local-references.js';
 import { featureDistances, isId, MAX_REFS, validateLibrary, type Feature, type Rect, type Reference } from './recognition-core.js';
 import { alignedPortraitRegions, atlasPortraitRegion, FACE_VARIANT_PREFIX, emptyServantReferences, exchangePortraitRegions, portraitRegion, suggestServant, validateServantReferences, type PortraitFeatures } from './servant-references.js';
-import { addOutlineExamples, emptyOutlinePack, hasNormalNineTail, outlinedPixels, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
+import { addOutlineExamples, emptyOutlinePack, hasNormalNineTail, outlinedPixels, recheckNormalMiddleNine, suggestOutlinedRow, trainOutlinedRow, validateOutlinePack, type Outline, type OutlinePack } from './outlined-numbers.js';
 import { emptyTemplates, extractCountGlyphs, MAX_COUNT_TEMPLATES, mergeTemplates, recognizeCount, templateCoverage, trainCount, validateTemplates, type Glyph, type TemplatePack } from './count-core.js';
 import { numberGlyphAlternatives } from './item-number.js';
 import { materialIconFeatures, type MaterialIconFeatures } from './atlas-material-icons.js';
@@ -549,7 +549,8 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
           fallbackExamples: fallbackSkillTemplates(screen),
           recheck,
           resolveCloseSix: digitMode === 'calculator',
-          locate: recheckSkillDigits && !recheck ? (xs, y) => { positions = xs.map(x => ({x, y})); } : undefined,
+          locate: screen === 'normal' && digitMode && !recheck
+            ? (xs, y) => { positions = xs.map(x => ({x, y})); } : undefined,
         });
         return levels.map((value, i) => ({value, candidates: candidates[i], position: positions?.[i]}));
       };
@@ -604,14 +605,16 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     if (digitMode && digitCrop && row.screen === 'normal' &&
         (detected.some(entry => !observed(entry)) || reviewWhiteEightSlots.some(Boolean))) {
       const examples = fallbackSkillTemplates('normal');
+      let whitePositions: {x: number; y: number}[] | undefined;
       const white = suggestOutlinedRow(outline, 'normal', examples, {
         crop: digitCrop, whiteDigits: true, uncertain: () => {},
+        locate: (xs, y) => { whitePositions = xs.map(x => ({x, y})); },
         blankSlots: detected.map(entry => !observed(entry)),
         reviewWhiteEightSlots,
       });
       for (const [i, value] of white.entries()) {
         if (value !== null && (!observed(detected[i]) || (value === 8 && reviewWhiteEightSlots[i])))
-          detected[i] = {value, candidates:null};
+          detected[i] = {value, candidates:null, position:whitePositions?.[i]};
       }
       if (faintOutline && detected.some(entry => !observed(entry))) {
         // Only recheck a faint seven if this card already has a seven and no competing readings.
@@ -625,6 +628,12 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
           if (value !== null && !observed(detected[i])) detected[i] = {value, candidates:null};
         }
       }
+    }
+    if (digitMode === 'calculator' && digitCrop && row.screen === 'normal' &&
+        detected[0].value === 8 && detected[1].value === 9 && detected[2].value === 8) {
+      const position = detected[1].position;
+      const value = position ? recheckNormalMiddleNine(digitCrop, position.x, position.y) : null;
+      detected[1] = {value, candidates: value === null ? [8, 9] : null};
     }
     if (digitCrop) row.levelCandidates = detected.map(entry => entry.candidates);
     row.readLevels = row.values.map((value, i) => row.levelCandidates?.[i] ? null :

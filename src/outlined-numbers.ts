@@ -336,6 +336,28 @@ export function hasNormalNineTail({data, width, height}: ImageData) {
   return !!bright && bright.right >= 100 && bright.right >= 1.6 * bright.left;
 }
 
+export function recheckNormalMiddleNine(crop: SkillDigitCheck['crop'], x: number, y: number): 8 | 9 | null {
+  let hasEight = false, hasNine = false, hasNineTail = false;
+  // A low crop can miss the upper contour. Check nearby baselines independently.
+  for (const dy of [0, -1, 1, -2, -3]) {
+    let eights = 0, nines = 0, tails = 0;
+    for (const dx of [0, -.75, .75]) {
+      const glyph = crop(x + dx, y + dy);
+      const tail = hasNormalNineTail(glyph);
+      const shape = readSkillDigitShape(measureSkillDigit(glyph), 9, 25);
+      if (tail) tails++;
+      if (shape === 8 && !tail) eights++;
+      if (shape === 9 && tail) nines++;
+    }
+    hasEight ||= eights >= 2;
+    hasNine ||= nines >= 2;
+    hasNineTail ||= tails >= 2;
+  }
+  if (hasEight && !hasNineTail) return 8;
+  if (hasNine && !hasEight) return 9;
+  return null;
+}
+
 function hasWhiteDigitInk({data, width, height}: ImageData) {
   let white = 0, yellow = 0;
   for (let y = 8; y < height - 6; y++) for (let x = 8; x < width - 6; x++) {
@@ -442,6 +464,7 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     total.cost += .015 * (Math.abs(dx) + Math.abs(dy));
     if (!best || total.cost < best.cost) best = total;
   }
+  check?.locate?.(best!.positions, best!.y);
   if (realignNormal) {
     const {levels, positions, distances, y} = best!;
     const level = levels[0];
@@ -546,7 +569,6 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     }
   }
   if (!check) return read;
-  check.locate?.(best!.positions, best!.y);
   const contenders = [...goldLevels];
   for (const level of [6, 8, 9] as const) {
     if (byLevel.has(level)) continue;
