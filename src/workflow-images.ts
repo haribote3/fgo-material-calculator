@@ -499,8 +499,10 @@ function sharedStockCandidate(original: Glyph[][], enlarged: Glyph[][], pack: Te
   if (resized.has(value)) return {value, glyphs};
 }
 
+type SkillDigitMode = 'verification' | 'calculator';
+
 export function suggestReading(row: Reading, pack: Learning, partialAtlas = false,
-  digitCrop?: (x: number, y: number) => ImageData, recheckSkillDigits = false, faintOutline?: () => Outline) {
+  digitCrop?: (x: number, y: number) => ImageData, digitMode?: SkillDigitMode, faintOutline?: () => Outline) {
   if (row.verified)
     return;
   if (row.screen === 'items' && row.icon) {
@@ -534,6 +536,7 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     const mode = skillMode(row.screen);
     const learned = pack[mode].examples;
     const outline = row.outline;
+    const recheckSkillDigits = digitMode === 'verification';
     const observed = (entry: {value: SkillLevel | null; candidates: SkillLevel[] | null}) =>
       entry.value !== null || entry.candidates !== null;
     type DigitReading = {value: SkillLevel | null; candidates: SkillLevel[] | null; position?: {x: number; y: number}};
@@ -545,6 +548,7 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
           crop: digitCrop, uncertain: (slot, values) => { candidates[slot] = values; },
           fallbackExamples: fallbackSkillTemplates(screen),
           recheck,
+          resolveCloseSix: digitMode === 'calculator',
           locate: recheckSkillDigits && !recheck ? (xs, y) => { positions = xs.map(x => ({x, y})); } : undefined,
         });
         return levels.map((value, i) => ({value, candidates: candidates[i], position: positions?.[i]}));
@@ -588,7 +592,7 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
         }
       }
     }
-    if (recheckSkillDigits && digitCrop && row.screen === 'normal' && detected.some(entry => !observed(entry))) {
+    if (digitMode && digitCrop && row.screen === 'normal' && detected.some(entry => !observed(entry))) {
       const examples = fallbackSkillTemplates('normal');
       const white = suggestOutlinedRow(outline, 'normal', examples, {
         crop: digitCrop, whiteDigits: true, uncertain: () => {},
@@ -633,7 +637,7 @@ function suggestStockReading(row: Extract<Reading, {screen: 'items'}>, templates
 }
 
 export async function inspectScreenshot(file: File, sha: string, pack: Learning, requested?: Screen,
-  showLevelPreview = false, {recheckSkillDigits = false} = {}): Promise<Capture> {
+  showLevelPreview = false, {recheckSkillDigits = false, recoverSkillDigits = false} = {}): Promise<Capture> {
   if (file.size > 40 * 1024 * 1024)
     throw new Error('画像の容量が40 MiBを超えています。');
   const bitmap = await createImageBitmap(file);
@@ -732,13 +736,13 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
           reading.portraitPreview = crop(ctx.canvas, {...card, h: Math.round(card.h * .63)}).toDataURL('image/jpeg', .8);
           reading.levelPreview = crop(ctx.canvas, levels).toDataURL('image/png');
         }
+        const digitMode = recheckSkillDigits ? 'verification' : recoverSkillDigits ? 'calculator' : undefined;
         suggestReading(reading, pack, false, (x, y) => {
           const source = original({x: card.x + (x - 6) * card.w / w,
             y: card.y + (y - 7) * card.h / h, w: 11 * card.w / w, h: 13 * card.h / h});
           const glyph = crop(bitmap, source, 33, 39).getContext('2d')!;
           return glyph.getImageData(0, 0, 33, 39);
-        }, recheckSkillDigits,
-        recheckSkillDigits && screen === 'normal' ? () => outlinedPixels(pixels, w, h, true) : undefined);
+        }, digitMode, digitMode && screen === 'normal' ? () => outlinedPixels(pixels, w, h, true) : undefined);
       }
       if (reading.screen === 'items') suggestReading(reading, pack);
       capture.rows.push(reading);

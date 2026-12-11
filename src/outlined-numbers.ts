@@ -16,6 +16,7 @@ export type SkillDigitCheck = {
   recheck?: boolean;
   whiteDigits?: boolean;
   faintSeven?: boolean;
+  resolveCloseSix?: boolean;
   locate?: (positions: readonly number[], y: number) => void;
 };
 const closeNormalLevels: Partial<Record<SkillLevel, readonly SkillLevel[]>> = {5: [6], 6: [5, 8], 8: [6, 9], 9: [8]};
@@ -506,10 +507,11 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
 
     // Read the glyph directly from the source image without resizing the whole card again.
     const candidates = [level, rival];
-    const shape = readSkillDigitShape(measurements ?? measureSkillDigit(check.crop(x, y)), level);
+    const sourceLoops = measurements ?? measureSkillDigit(check.crop(x, y));
+    const shape = readSkillDigitShape(sourceLoops, level);
     if (shape !== undefined && candidates.includes(shape)) read[slot] = shape;
-    else if (recheckNormal && level === 8 && rival === 6 && measurements &&
-        readSkillDigitShape(measurements, 6, 25) === 6 && [-.75, .75].some(dx => {
+    else if ((recheckNormal || (layout === 'normal' && check.resolveCloseSix)) && level === 8 && rival === 6 &&
+        readSkillDigitShape(sourceLoops, 6, 25) === 6 && [-.75, .75].some(dx => {
           const shifted = x + dx;
           return rankedDistance(6, shifted, y) + .055 <= rankedDistance(8, shifted, y) &&
             readSkillDigitShape(measureSkillDigit(check.crop(shifted, y)), 6, 25) === 6;

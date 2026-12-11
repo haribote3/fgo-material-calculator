@@ -409,7 +409,7 @@ async function reconsider(c: Capture, screen?: keyof typeof types) {
   captureRetryErrors.delete(c);
   renderCaptures();
   try {
-    const capture = await inspectScreenshot(c.file, c.sha, await refreshVerifiedLearning(), screen, true);
+    const capture = await inspectScreenshot(c.file, c.sha, await refreshVerifiedLearning(), screen, true, {recoverSkillDigits:true});
     if (!capture.rows.length) {
       captureRetryErrors.set(c, '読み直せませんでした。');
       if (!c.rows.length && screen) {
@@ -471,7 +471,7 @@ async function importFiles(files: File[], fromReview: boolean) {
           duplicates++;
           continue;
         }
-        const capture = await inspectScreenshot(file, sha, pack, undefined, true);
+        const capture = await inspectScreenshot(file, sha, pack, undefined, true, {recoverSkillDigits:true});
         captures.set(sha, capture);
         matchAtlasFaces(capture.rows);
         added++;

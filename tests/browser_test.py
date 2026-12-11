@@ -1689,6 +1689,15 @@ try:
 
         retry_context=b.new_context(viewport={'width':1200,'height':900})
         retry_context.route('**/*',app_route)
+        retry_context.route(origin+'/dist/workflow-images.js',lambda route:route.fulfill(
+            content_type='text/javascript',body="""
+            import {inspectScreenshot as inspect} from './workflow-images.js?fixture';
+            export * from './workflow-images.js?fixture';
+            export async function inspectScreenshot(...args) {
+                (globalThis.recoveryCalls ??= []).push([args[0].name, args[3] ?? null, args[5]?.recoverSkillDigits === true]);
+                return inspect(...args);
+            }
+            """))
         retry_app=retry_context.new_page()
         retry_app.on('pageerror',lambda e:errors.append(str(e)))
         retry_app.goto(origin+'/dist/index.html')
@@ -1728,6 +1737,9 @@ try:
         expect(retry_type).to_have_value('normal')
         expect(retry_type).to_be_enabled()
         expect(retry_row.locator('.capture-type .status')).to_have_text('')
+        assert retry_app.evaluate("recoveryCalls.filter(([name]) => name === 'retry.png')")==[
+            ['retry.png',None,True],['retry.png','items',True],['retry.png','append',True],['retry.png',None,True]
+        ]
         retry_context.close()
         print('PASS per-screenshot type changes and retry fallback at desktop and mobile widths')
 
