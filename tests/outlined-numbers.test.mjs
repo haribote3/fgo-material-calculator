@@ -42,6 +42,17 @@ test('right-aligned mixed-width slots can be learned and matched despite small s
   assert.throws(() => validateOutlinePack(pack, 'append'), /画面種別/);
 });
 
+test('normal skill alignment can recheck a high row with matching digits and separators', () => {
+  const repeated = [9, 9, 9];
+  const mixed = [9, 10, 9];
+  const examples = [...trainOutlinedRow(mask(repeated), 'normal', repeated),
+    ...trainOutlinedRow(mask(mixed), 'normal', mixed)];
+  const check = {realignNormal:true, crop:() => assert.fail('Alignment uses the outlined row'), uncertain:() => {}};
+  assert.deepEqual(suggestOutlinedRow(mask(repeated, 0, -4), 'normal', examples, check), repeated);
+  assert.deepEqual(suggestOutlinedRow(mask(mixed, 0, -4), 'normal', examples, check), [null, null, null]);
+  assert.deepEqual(suggestOutlinedRow(mask(repeated), 'normal', examples, check), [null, null, null]);
+});
+
 function goldLoops(upper, lower, {smallUpper = false, ink = [241, 217, 91, 255]} = {}) {
   const width = 33, height = 39;
   const data = new Uint8ClampedArray(width * height * 4);
@@ -62,15 +73,17 @@ test('original normal skill glyphs can correct confident 5 and 9 lookalikes', ()
   const query = mask([9, 9, 9]);
   const learned = trainOutlinedRow(query, 'normal', [9, 9, 9]);
   const ten = trainOutlinedRow(mask([10, 10, 10]), 'normal', [10, 10, 10])[0];
-  const read = (label, crop, recheck = true) => suggestOutlinedRow(query, 'normal',
+  const read = (label, crop, recheck = true, resolveCloseSix = false) => suggestOutlinedRow(query, 'normal',
     [ten, ...learned.map(example => ({...example, level:label}))],
-    {recheck, crop:() => crop, uncertain:() => assert.fail('The glyph has a clear shape')});
+    {recheck, resolveCloseSix, crop:() => crop, uncertain:() => assert.fail('The glyph has a clear shape')});
 
   assert.deepEqual(read(5, goldLoops(false, false)), [5, 5, 5]);
   assert.deepEqual(read(5, goldLoops(false, true)), [6, 6, 6]);
   assert.deepEqual(read(9, goldLoops(true, false)), [9, 9, 9]);
   assert.deepEqual(read(9, goldLoops(true, true)), [8, 8, 8]);
   assert.deepEqual(read(5, goldLoops(false, true), false), [5, 5, 5]);
+  assert.deepEqual(read(5, goldLoops(false, true), false, true), [6, 6, 6]);
+  assert.deepEqual(read(5, goldLoops(false, false), false, true), [5, 5, 5]);
 });
 
 test('append checks a resolved eight for a lower loop and withholds conflicting values', () => {

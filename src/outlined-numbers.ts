@@ -14,6 +14,7 @@ export type SkillDigitCheck = {
   uncertain: (slot: number, levels: SkillLevel[]) => void;
   fallbackExamples?: OutlineExample[];
   recheck?: boolean;
+  realignNormal?: boolean;
   whiteDigits?: boolean;
   faintSeven?: boolean;
   blankSlots?: readonly boolean[];
@@ -384,6 +385,7 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
   const mode = layout === 'exchange' ? 'append' : layout;
   const whiteDigits = layout === 'normal' && check?.whiteDigits === true;
   const recheckNormal = layout === 'normal' && check?.recheck === true;
+  const realignNormal = layout === 'normal' && check?.realignNormal === true;
   const outline = layout === 'exchange' ? { ...source, white: source.gold }
     : whiteDigits ? { ...source, gold: source.white } : source;
   const profile = profiles[mode], known = [...new Set(examples.map((r) => r.level))].sort((a, b) => a - b);
@@ -417,7 +419,7 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     return best;
   }
 
-  for (let dy = recheckNormal ? -5 : -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+  for (let dy = recheckNormal || realignNormal ? -5 : -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
     const y = profile.baseline + dy, memo = new Map<string, Result>();
     function solve(remaining: number, x: number): Result {
       if (!remaining) return { cost: 0, levels: [], distances: [], positions: [], y };
@@ -439,6 +441,14 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     const total = solve(profile.slots, outline.width - profile.rightInset + dx);
     total.cost += .015 * (Math.abs(dx) + Math.abs(dy));
     if (!best || total.cost < best.cost) best = total;
+  }
+  if (realignNormal) {
+    const {levels, positions, distances, y} = best!;
+    const level = levels[0];
+    // Require a shifted row with two separators and a consistent three-digit reading.
+    const aligned = y < profile.baseline - 2 && level > 1 && level < 10 && levels.every(value => value === level) &&
+      positions.slice(1).every(x => slash(outline, x - profile.pitch / 2, y) >= 3 / 7);
+    return distances.map(distance => aligned && distance <= .47 ? level : null);
   }
   const goldLevels = known.filter((level) => level > 0 && level < 10);
   if ((whiteDigits || (layout === 'normal' && check?.faintSeven)) && check) {
@@ -548,6 +558,11 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
   for (const [slot, level] of read.entries()) {
     const {positions, y, levels, distances} = best!;
     const x = positions[slot];
+    if (layout === 'normal' && check.resolveCloseSix && level === 5 && [0, -.75, .75].every(dx =>
+      readSkillDigitShape(measureSkillDigit(check.crop(x + dx, y)), 6, 25) === 6)) {
+      read[slot] = 6;
+      continue;
+    }
     const likely = level ?? levels[slot];
     const checkNormal = recheckNormal && distances[slot] <= .53 &&
       (likely === 5 || likely === 6 || likely === 8 || likely === 9);

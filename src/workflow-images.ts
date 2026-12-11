@@ -577,6 +577,12 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
     const preferExchange = alternate.filter(observed).length > primary.filter(observed).length;
     row.outlineScreen = preferExchange ? 'exchange' : row.screen;
     const detected = preferExchange ? alternate : primary;
+    if (digitMode === 'calculator' && digitCrop && row.screen === 'normal' && detected.every(entry => !observed(entry))) {
+      const shifted = suggestOutlinedRow(outline, 'normal', fallbackSkillTemplates('normal'), {
+        crop: digitCrop, realignNormal: true, uncertain: () => {},
+      });
+      for (const [i, value] of shifted.entries()) if (value !== null) detected[i] = {value, candidates:null};
+    }
     const eightOrNine = (candidates: SkillLevel[] | null) =>
       candidates?.length === 2 && candidates.includes(8) && candidates.includes(9);
     if (recheckSkillDigits && digitCrop && row.screen === 'normal' &&
