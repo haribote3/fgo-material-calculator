@@ -14,6 +14,7 @@ export type SkillDigitCheck = {
   uncertain: (slot: number, levels: SkillLevel[]) => void;
   fallbackExamples?: OutlineExample[];
   recheck?: boolean;
+  whiteDigits?: boolean;
   locate?: (positions: readonly number[], y: number) => void;
 };
 const closeNormalLevels: Partial<Record<SkillLevel, readonly SkillLevel[]>> = {5: [6], 6: [5, 8], 8: [6, 9], 9: [8]};
@@ -227,11 +228,13 @@ function visibleTen(outline: Outline, x: number, y: number) {
   });
 }
 
-function skillDigitLoops({data, width, height}: ImageData, contrast: number) {
+function skillDigitLoops({data, width, height}: ImageData, contrast: number, white = false) {
   const mask = new Uint8Array(width * height);
   for (let i = 0; i < mask.length; i++) {
     const r = data[4 * i], g = data[4 * i + 1], b = data[4 * i + 2];
-    mask[i] = Number(r >= 125 && g >= 104 && r - b >= contrast && g - b >= contrast / 2);
+    mask[i] = Number(white
+      ? Math.min(r, g, b) >= contrast && Math.max(r, g, b) - Math.min(r, g, b) <= 55
+      : r >= 125 && g >= 104 && r - b >= contrast && g - b >= contrast / 2);
   }
   const holes: {y: number; area: number}[] = [];
   for (let start = 0; start < mask.length; start++) {
@@ -314,10 +317,32 @@ export function hasNormalNineTail({data, width, height}: ImageData) {
   return !!bright && bright.right >= 100 && bright.right >= 1.6 * bright.left;
 }
 
+function hasWhiteDigitInk({data, width, height}: ImageData) {
+  let white = 0, yellow = 0;
+  for (let y = 8; y < height - 6; y++) for (let x = 8; x < width - 6; x++) {
+    const i = (y * width + x) * 4;
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const low = Math.min(r, g, b);
+    if (low >= 148 && Math.max(r, g, b) - low <= 45) white++;
+    if (r >= 149 && g >= 129 && r - b >= 55 && Math.abs(r - g) < 78) yellow++;
+  }
+  return white >= 70 && white >= 2 * yellow;
+}
+
+function hasWhiteEightLoops(glyph: ImageData) {
+  return [135, 145].every(brightness => {
+    const holes = skillDigitLoops(glyph, brightness, true).filter(hole => hole.area >= 25);
+    const [upper, lower] = holes;
+    return holes.length === 2 && upper.y <= .48 && lower.y >= .62 && lower.area >= .9 * upper.area;
+  });
+}
+
 export function suggestOutlinedRow(source: Outline, layout: SkillLayout, examples: OutlineExample[], check?: SkillDigitCheck) {
   const mode = layout === 'exchange' ? 'append' : layout;
+  const whiteDigits = layout === 'normal' && check?.whiteDigits === true;
   const recheckNormal = layout === 'normal' && check?.recheck === true;
-  const outline = layout === 'exchange' ? { ...source, white: source.gold } : source;
+  const outline = layout === 'exchange' ? { ...source, white: source.gold }
+    : whiteDigits ? { ...source, gold: source.white } : source;
   const profile = profiles[mode], known = [...new Set(examples.map((r) => r.level))].sort((a, b) => a - b);
   type Result = { cost: number; levels: SkillLevel[]; distances: number[]; positions: number[]; y: number };
   let best: Result | null = null;
@@ -373,6 +398,22 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     if (!best || total.cost < best.cost) best = total;
   }
   const goldLevels = known.filter((level) => level > 0 && level < 10);
+  if (whiteDigits && check) {
+    const {levels, positions, distances, y} = best!;
+    return levels.map((level, i) => {
+      if (level === 0 || level === 10 || distances[i] > .43) return null;
+      const x = positions[i];
+      // A white numeral still needs a separator in the expected skill row.
+      const left = i > 0 ? slash(outline, x - profile.pitch / 2, y) : 0;
+      const right = i + 1 < levels.length ? slash(outline, positions[i + 1] - profile.pitch / 2 -
+        (levels[i + 1] === 10 ? profile.extra : 0), y) : 0;
+      if (Math.max(left, right) < 3 / 7) return null;
+      const glyph = check.crop(x, y);
+      if (!hasWhiteDigitInk(glyph)) return null;
+      const closeRival = goldLevels.some(rival => rival !== level && rankedDistance(rival, x, y) - distances[i] < .055);
+      return !closeRival || (level === 8 && hasWhiteEightLoops(glyph)) ? level : null;
+    });
+  }
   const goldCoverageComplete = goldLevels.length === LEVELS.length - 1;
   const dashOutline = layout === 'exchange'
     ? { ...source, white: Uint8Array.from(source.gold, (pixel, i) => pixel || source.white[i]) }

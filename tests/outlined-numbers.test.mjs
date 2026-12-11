@@ -110,6 +110,30 @@ test('the extra normal nine check needs a clear lower-right stroke at both color
   assert.equal(hasNormalNineTail(glyph), false);
 });
 
+test('the white normal skill pass needs neutral ink and a visible separator', () => {
+  const levels = [9, 9, 9];
+  const source = mask(levels);
+  const outline = {
+    ...source,
+    gold: new Uint8Array(width * height),
+    white: Uint8Array.from(source.white, (value, i) => value || source.gold[i]),
+  };
+  const withoutSeparators = {...outline, white: source.gold};
+  const examples = [...trainOutlinedRow(source, 'normal', levels),
+    ...trainOutlinedRow(mask([0, 0, 0]), 'normal', [0, 0, 0])];
+  const glyph = color => {
+    const data = new Uint8ClampedArray(33 * 39 * 4);
+    for (let y = 10; y < 31; y++) for (let x = 13; x < 23; x++)
+      data.set(color, (y * 33 + x) * 4);
+    return {width:33, height:39, data};
+  };
+  const white = {whiteDigits:true, crop:() => glyph([242,242,242,255]), uncertain:() => {}};
+  const yellow = {...white, crop:() => glyph([242,232,80,255])};
+  assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, white), levels);
+  assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, yellow), [null,null,null]);
+  assert.deepEqual(suggestOutlinedRow(withoutSeparators, 'normal', examples, white), [null,null,null]);
+});
+
 test('only bright strokes with a dark outline contribute to the mask', () => {
   const width = 22, height = 16;
   const pixels = new Uint8ClampedArray(width * height * 4).fill(245);

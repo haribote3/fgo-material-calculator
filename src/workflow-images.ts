@@ -588,6 +588,14 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
         }
       }
     }
+    if (recheckSkillDigits && digitCrop && row.screen === 'normal' && detected.some(entry => !observed(entry))) {
+      const white = suggestOutlinedRow(outline, 'normal', fallbackSkillTemplates('normal'), {
+        crop: digitCrop, whiteDigits: true, uncertain: () => {},
+      });
+      for (const [i, value] of white.entries()) {
+        if (value !== null && !observed(detected[i])) detected[i] = {value, candidates:null};
+      }
+    }
     if (digitCrop) row.levelCandidates = detected.map(entry => entry.candidates);
     row.readLevels = row.values.map((value, i) => row.levelCandidates?.[i] ? null :
       row.readLevels?.[i] ?? value ?? detected[i].value);
