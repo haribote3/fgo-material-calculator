@@ -592,14 +592,20 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
         }
       }
     }
-    if (digitMode && digitCrop && row.screen === 'normal' && detected.some(entry => !observed(entry))) {
+    const reviewWhiteEightSlots = digitMode && row.screen === 'normal' &&
+      detected.some(entry => entry.value === 8 || !observed(entry))
+      ? detected.map(entry => entry.value === 9 || eightOrNine(entry.candidates)) : [];
+    if (digitMode && digitCrop && row.screen === 'normal' &&
+        (detected.some(entry => !observed(entry)) || reviewWhiteEightSlots.some(Boolean))) {
       const examples = fallbackSkillTemplates('normal');
       const white = suggestOutlinedRow(outline, 'normal', examples, {
         crop: digitCrop, whiteDigits: true, uncertain: () => {},
         blankSlots: detected.map(entry => !observed(entry)),
+        reviewWhiteEightSlots,
       });
       for (const [i, value] of white.entries()) {
-        if (value !== null && !observed(detected[i])) detected[i] = {value, candidates:null};
+        if (value !== null && (!observed(detected[i]) || (value === 8 && reviewWhiteEightSlots[i])))
+          detected[i] = {value, candidates:null};
       }
       if (faintOutline && detected.some(entry => !observed(entry))) {
         // Only recheck a faint seven if this card already has a seven and no competing readings.

@@ -184,6 +184,13 @@ test('a white eight with a faint loop is recovered only in requested blank slots
   const check = {whiteDigits:true, crop:() => glyph, uncertain:() => {}};
   assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, check), [null, null, null]);
   assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, {...check, blankSlots:[true,false,true]}), [8, null, 8]);
+
+  const review = {...check, reviewWhiteEightSlots:[false,true,false]};
+  assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, review), [null, 8, null]);
+  const yellowNine = goldLoops(true, false);
+  let cropCount = 0;
+  const singleWhiteCrop = {...review, crop:() => ++cropCount === 4 ? glyph : yellowNine};
+  assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, singleWhiteCrop), [null, null, null]);
 });
 
 test('faint yellow strokes can recover a clear normal seven with separators', () => {

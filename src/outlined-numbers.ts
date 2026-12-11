@@ -17,6 +17,7 @@ export type SkillDigitCheck = {
   whiteDigits?: boolean;
   faintSeven?: boolean;
   blankSlots?: readonly boolean[];
+  reviewWhiteEightSlots?: readonly boolean[];
   resolveCloseSix?: boolean;
   locate?: (positions: readonly number[], y: number) => void;
 };
@@ -464,13 +465,18 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
       return !closeRival || (level === 8 && hasWhiteEightLoops(glyph)) ? level : null;
     });
     const target = whiteDigits ? 8 : 7;
-    if (!check.blankSlots || !byLevel.has(target)) return firstPass;
+    if ((!check.blankSlots && !check.reviewWhiteEightSlots) || !byLevel.has(target)) return firstPass;
     const offsets = whiteDigits ? whiteEightOffsets : faintSevenOffsets;
     const cutoff = whiteDigits ? .49 : .70;
     const rivalMargin = whiteDigits ? .065 : .12;
     const matchesShape = whiteDigits ? hasWhiteEightAtTwoThresholds : hasNormalSevenStrokes;
     return firstPass.map((value, slot) => {
-      if (value !== null || !check.blankSlots?.[slot]) return value;
+      const reviewResolved = whiteDigits && check.reviewWhiteEightSlots?.[slot];
+      const checkWhiteNine = whiteDigits && check.blankSlots?.[slot] && value === 9;
+      if (!reviewResolved && !checkWhiteNine && (value !== null || !check.blankSlots?.[slot])) return value;
+      // Changing a read digit needs evidence from more than one crop.
+      const needed = reviewResolved || checkWhiteNine ? 2 : 1;
+      let matches = 0;
       const found = offsets.some(([dx, dy]) => {
         const x = positions[slot] + dx, yy = y + dy;
         const distance = rankedDistance(target, x, yy);
@@ -479,10 +485,11 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
         if (separator < (whiteDigits ? 3 : 1) / 7) return false;
         // An anchored seven may have a faint slash, but must then be the best template match.
         const margin = separator >= 3 / 7 ? rivalMargin : 0;
-        return !goldLevels.some(rival => rival !== target && rankedDistance(rival, x, yy) < distance - margin) &&
-          matchesShape(check.crop(x, yy));
+        if (goldLevels.some(rival => rival !== target && rankedDistance(rival, x, yy) < distance - margin) ||
+            !matchesShape(check.crop(x, yy))) return false;
+        return ++matches >= needed;
       });
-      return found ? target : null;
+      return found ? target : reviewResolved ? null : value;
     });
   }
   const goldCoverageComplete = goldLevels.length === LEVELS.length - 1;
