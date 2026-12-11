@@ -42,33 +42,61 @@ test('right-aligned mixed-width slots can be learned and matched despite small s
   assert.throws(() => validateOutlinePack(pack, 'append'), /画面種別/);
 });
 
+function goldLoops(upper, lower) {
+  const width = 33, height = 39;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (const [present, y] of [[upper, 9], [lower, 22]]) {
+    if (!present) continue;
+    for (let dy = 0; dy < 10; dy++) for (let dx = 0; dx < 11; dx++) {
+      if (dy === 0 || dy === 9 || dx === 0 || dx === 10) {
+        const start = ((y + dy) * width + 11 + dx) * 4;
+        data.set([241, 217, 91, 255], start);
+      }
+    }
+  }
+  return {width, height, data};
+}
+
 test('original normal skill glyphs can correct confident 5 and 9 lookalikes', () => {
   const query = mask([9, 9, 9]);
   const learned = trainOutlinedRow(query, 'normal', [9, 9, 9]);
   const ten = trainOutlinedRow(mask([10, 10, 10]), 'normal', [10, 10, 10])[0];
-  const glyph = (upper, lower) => {
-    const width = 33, height = 39;
-    const data = new Uint8ClampedArray(width * height * 4);
-    for (const [present, y] of [[upper, 9], [lower, 22]]) {
-      if (!present) continue;
-      for (let dy = 0; dy < 10; dy++) for (let dx = 0; dx < 11; dx++) {
-        if (dy === 0 || dy === 9 || dx === 0 || dx === 10) {
-          const start = ((y + dy) * width + 11 + dx) * 4;
-          data.set([241, 217, 91, 255], start);
-        }
-      }
-    }
-    return {width, height, data};
-  };
   const read = (label, crop, recheck = true) => suggestOutlinedRow(query, 'normal',
     [ten, ...learned.map(example => ({...example, level:label}))],
     {recheck, crop:() => crop, uncertain:() => assert.fail('The glyph has a clear shape')});
 
-  assert.deepEqual(read(5, glyph(false, false)), [5, 5, 5]);
-  assert.deepEqual(read(5, glyph(false, true)), [6, 6, 6]);
-  assert.deepEqual(read(9, glyph(true, false)), [9, 9, 9]);
-  assert.deepEqual(read(9, glyph(true, true)), [8, 8, 8]);
-  assert.deepEqual(read(5, glyph(false, true), false), [5, 5, 5]);
+  assert.deepEqual(read(5, goldLoops(false, false)), [5, 5, 5]);
+  assert.deepEqual(read(5, goldLoops(false, true)), [6, 6, 6]);
+  assert.deepEqual(read(9, goldLoops(true, false)), [9, 9, 9]);
+  assert.deepEqual(read(9, goldLoops(true, true)), [8, 8, 8]);
+  assert.deepEqual(read(5, goldLoops(false, true), false), [5, 5, 5]);
+});
+
+test('append checks a resolved eight for a lower loop and withholds conflicting values', () => {
+  const layout = 'append';
+  const labels = [0, 0, 0, 8, 0];
+  const source = mask([0, 0, 0, 9, 0], 0, 0, layout);
+  const samples = trainOutlinedRow(source, layout, labels);
+  const eight = samples.find(sample => sample.level === 8);
+  let removed = 0;
+  const six = eight.pixels.map((pixel, i) =>
+    pixel && i % 11 >= 2 && i % 11 <= 8 && i >= 22 && i < 121 && removed++ < 3 ? 0 : pixel);
+  const examples = [...samples, {level:6, pixels:six}];
+  const lowerLoop = goldLoops(false, true), twoLoops = goldLoops(true, true);
+  const uncertain = [];
+
+  assert.deepEqual(suggestOutlinedRow(source, layout, examples), labels);
+  const check = {
+    crop:() => lowerLoop,
+    uncertain:(slot, candidates) => uncertain.push([slot, candidates]),
+  };
+  assert.deepEqual(suggestOutlinedRow(source, layout, examples, check), [0, 0, 0, 6, 0]);
+  assert.deepEqual(suggestOutlinedRow(source, layout, examples, {...check, crop:() => twoLoops}), labels);
+  assert.deepEqual(uncertain, []);
+
+  const crops = [lowerLoop, lowerLoop, twoLoops];
+  assert.deepEqual(suggestOutlinedRow(source, layout, examples, {...check, crop:() => crops.shift()}), [0, 0, 0, null, 0]);
+  assert.deepEqual(uncertain, [[3, [8, 6]]]);
 });
 
 test('verification rechecks only the ambiguous normal digit and offers both levels', () => {

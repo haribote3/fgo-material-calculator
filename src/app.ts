@@ -754,6 +754,10 @@ function pendingSkillCandidates(rows: Reading[], levels: (number | null)[]) {
   });
 }
 
+function appendSixEightConflict(candidates: readonly number[] | null | undefined) {
+  return candidates?.length === 2 && candidates.includes(6) && candidates.includes(8);
+}
+
 function reviewEntries(kind: ReviewKind, rows: Reading[]) {
   const items = kind === 'items', stats = kind === 'normal' || kind === 'append';
   const names = items ? materials : peopleLabels;
@@ -1239,14 +1243,25 @@ async function runCalculation(fromReview = false) {
   setStatus('reviewStatus', '');
   const scope = scopeChoice === 'auto' ? automaticScope() : scopeChoice;
   const skippedServants = missingServants.filter(row => scope === 'both' || modeOf(row) === scope).length;
-  const hasUnreadLevels = allRows().some(row => row.screen !== 'items' && recognizedCode(row) &&
-    !removedServants.has(recognizedCode(row)) && (scope === 'both' || modeOf(row) === scope) &&
-    row.values.some(value => value === null));
+  const scopedRows = allRows().filter(row => row.screen !== 'items' && recognizedCode(row) &&
+    !removedServants.has(recognizedCode(row)) && (scope === 'both' || modeOf(row) === scope));
+  const hasUnreadLevels = scopedRows.some(row => row.screen !== 'items' && row.values.some((value, slot) =>
+    value === null && (modeOf(row) !== 'append' || !appendSixEightConflict(row.levelCandidates?.[slot]))));
   if (savedScope !== scope) { savedScope = scope; save(); }
+  const pendingAppend = new Map<string, number[][]>();
+  for (const batch of groupRows(scopedRows.filter(row => modeOf(row) === 'append'))) {
+    pendingAppend.set(recognizedCode(batch[0]), pendingSkillCandidates(batch, highestSkillLevels(batch, 'append')));
+  }
+  let pendingAppendSlots = 0;
   for (const person of snapshot.individuals) {
     person.append = person.append.map(value => value === 0 ? 1 : value);
     if (scope === 'normal') person.appendTargets.fill(null);
     if (scope === 'append') person.normalTargets.fill(null);
+    for (const [slot, candidates] of (pendingAppend.get(person.collectionNo) ?? []).entries()) {
+      if (!person.appendTargets[slot] || !appendSixEightConflict(candidates)) continue;
+      person.append[slot] = null;
+      pendingAppendSlots++;
+    }
   }
   const started = revision;
   calculating = true;
@@ -1270,6 +1285,7 @@ async function runCalculation(fromReview = false) {
       response.issues.length && !response.computedSlots ? '計算結果を表示できません。対象の強化データを確認してください。' :
         response.issues.length ? `計算できた枠は ${response.computedSlots} / ${response.requestedSlots} 枠です。合計は計算済みの枠の分です。` : '',
       skippedServants ? `名前が未確定のサーヴァントカード${skippedServants}件は集計外です。` : '',
+      pendingAppendSlots ? `Lv.6・8の確認待ちのアペンド${pendingAppendSlots}枠は集計外です。` : '',
       missingItems ? `素材名が未確定の行${missingItems}件は所持数に反映していません。` : '',
       conflicts ? `画像間で所持数が食い違う素材${conflicts}件は、保存値がある場合のみ所持数に反映しています。` : '',
       hasUnreadLevels && response.computedSlots ? '未読の枠は保存値を使い、保存値がなければLv.1として計算しています。' : '',

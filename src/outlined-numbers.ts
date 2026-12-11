@@ -522,6 +522,26 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
       check.uncertain(slot, candidates);
     }
   }
+  if (layout === 'append' && byLevel.has(6)) {
+    const {positions, y} = best!;
+    for (const [slot, level] of read.entries()) {
+      if (level !== 8) continue;
+      const x = positions[slot];
+      const margin = rankedDistance(6, x, y) - rankedDistance(8, x, y);
+      if (margin > .20) continue;
+
+      // A clear 6 has a single lower loop at every color threshold.
+      // Check nearby crops before overriding a resolved template match.
+      const lowerLoopVotes = [0, -.75, .75].filter(dx =>
+        measureSkillDigit(check.crop(x + dx, y)).every(holes =>
+          holes.length === 1 && holes[0].y >= .59 && holes[0].area >= 25)).length;
+      if (margin <= .11 && lowerLoopVotes === 3) read[slot] = 6;
+      else if (lowerLoopVotes >= 2) {
+        read[slot] = null;
+        check.uncertain(slot, [8, 6]);
+      }
+    }
+  }
   if (recheckNormal) {
     const {positions, y} = best!;
     for (const [slot, value] of read.entries()) {
