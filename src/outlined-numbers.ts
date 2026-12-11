@@ -16,11 +16,15 @@ export type SkillDigitCheck = {
   recheck?: boolean;
   whiteDigits?: boolean;
   faintSeven?: boolean;
+  blankSlots?: readonly boolean[];
   resolveCloseSix?: boolean;
   locate?: (positions: readonly number[], y: number) => void;
 };
 const closeNormalLevels: Partial<Record<SkillLevel, readonly SkillLevel[]>> = {5: [6], 6: [5, 8], 8: [6, 9], 9: [8]};
 const normalRecheckOffsets = [[0, 0], [-.75, 0], [.75, 0], [0, -.75], [0, .75]] as const;
+const whiteEightOffsets = [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0], [-1, 1], [1, -1]] as const;
+const faintSevenOffsets = [[0, 0], [0, 1], [0, -1], [0, 2], [0, -2], [0, 3], [0, -3], [0, -4], [0, -5],
+  [-1, 0], [1, 0], [-1, -3], [1, -3], [-3, -2], [3, -2], [-3, -3], [3, -3]] as const;
 type Strip = { width: number; height: number; pixels: number[] };
 
 export function outlinedPixels(rgba: Uint8ClampedArray, width: number, height: number, faintYellow = false): Outline {
@@ -350,6 +354,31 @@ function hasWhiteEightLoops(glyph: ImageData) {
   });
 }
 
+function hasWhiteEightAtTwoThresholds(glyph: ImageData) {
+  if (!hasWhiteDigitInk(glyph)) return false;
+  return [[135, 145], [115, 125]].some(thresholds => thresholds.every(brightness => {
+    const holes = skillDigitLoops(glyph, brightness, true).filter(hole => hole.area >= 25);
+    const [upper, lower] = holes;
+    return holes.length === 2 && upper.y <= .46 && lower.y >= .60 && lower.y - upper.y >= .22 &&
+      lower.area >= .9 * upper.area && upper.area >= .42 * lower.area;
+  }));
+}
+
+function hasNormalSevenStrokes({data, width, height}: ImageData) {
+  if (width !== 33 || height !== 39) return false;
+  const inkShare = (left: number, right: number, top: number, bottom: number) => {
+    let hits = 0;
+    for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+      const i = 4 * (y * width + x), r = data[i], g = data[i + 1], b = data[i + 2];
+      if (r >= 145 && g >= 122 && r - b >= 42) hits++;
+    }
+    return hits / ((right - left) * (bottom - top));
+  };
+  // Check the top bar, the diagonal from upper right to lower left, and the gaps beside it.
+  return inkShare(14, 25, 9, 15) >= .70 && inkShare(22, 28, 16, 23) >= .60 &&
+    inkShare(14, 20, 16, 23) <= .43 && inkShare(16, 23, 26, 32) >= .60 && inkShare(24, 28, 26, 32) <= .48;
+}
+
 export function suggestOutlinedRow(source: Outline, layout: SkillLayout, examples: OutlineExample[], check?: SkillDigitCheck) {
   const mode = layout === 'exchange' ? 'append' : layout;
   const whiteDigits = layout === 'normal' && check?.whiteDigits === true;
@@ -413,16 +442,18 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
   const goldLevels = known.filter((level) => level > 0 && level < 10);
   if ((whiteDigits || (layout === 'normal' && check?.faintSeven)) && check) {
     const {levels, positions, distances, y} = best!;
-    return levels.map((level, i) => {
+    const separatorScore = (slot: number, dx: number, yy: number) => {
+      const left = slot > 0 ? slash(outline, positions[slot] + dx - profile.pitch / 2, yy) : 0;
+      const right = slot + 1 < levels.length ? slash(outline, positions[slot + 1] + dx - profile.pitch / 2 -
+        (levels[slot + 1] === 10 ? profile.extra : 0), yy) : 0;
+      return Math.max(left, right);
+    };
+    const firstPass = levels.map((level, i) => {
       if (check.faintSeven) {
         if (level !== 7 || distances[i] > .45) return null;
       } else if (level === 0 || level === 10 || distances[i] > .43) return null;
       const x = positions[i];
-      // A recovered numeral still needs a separator in the expected skill row.
-      const left = i > 0 ? slash(outline, x - profile.pitch / 2, y) : 0;
-      const right = i + 1 < levels.length ? slash(outline, positions[i + 1] - profile.pitch / 2 -
-        (levels[i + 1] === 10 ? profile.extra : 0), y) : 0;
-      if (Math.max(left, right) < 3 / 7) return null;
+      if (separatorScore(i, 0, y) < 3 / 7) return null;
       if (check.faintSeven) {
         // A faint stroke may be portrait art. Require a clear lead for 7.
         return known.every(rival => rival === level || rankedDistance(rival, x, y) - distances[i] >= .14) ? level : null;
@@ -431,6 +462,27 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
       if (!hasWhiteDigitInk(glyph)) return null;
       const closeRival = goldLevels.some(rival => rival !== level && rankedDistance(rival, x, y) - distances[i] < .055);
       return !closeRival || (level === 8 && hasWhiteEightLoops(glyph)) ? level : null;
+    });
+    const target = whiteDigits ? 8 : 7;
+    if (!check.blankSlots || !byLevel.has(target)) return firstPass;
+    const offsets = whiteDigits ? whiteEightOffsets : faintSevenOffsets;
+    const cutoff = whiteDigits ? .49 : .70;
+    const rivalMargin = whiteDigits ? .065 : .12;
+    const matchesShape = whiteDigits ? hasWhiteEightAtTwoThresholds : hasNormalSevenStrokes;
+    return firstPass.map((value, slot) => {
+      if (value !== null || !check.blankSlots?.[slot]) return value;
+      const found = offsets.some(([dx, dy]) => {
+        const x = positions[slot] + dx, yy = y + dy;
+        const distance = rankedDistance(target, x, yy);
+        if (distance > cutoff) return false;
+        const separator = separatorScore(slot, dx, yy);
+        if (separator < (whiteDigits ? 3 : 1) / 7) return false;
+        // An anchored seven may have a faint slash, but must then be the best template match.
+        const margin = separator >= 3 / 7 ? rivalMargin : 0;
+        return !goldLevels.some(rival => rival !== target && rankedDistance(rival, x, yy) < distance - margin) &&
+          matchesShape(check.crop(x, yy));
+      });
+      return found ? target : null;
     });
   }
   const goldCoverageComplete = goldLevels.length === LEVELS.length - 1;

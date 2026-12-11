@@ -172,6 +172,20 @@ test('the white normal skill pass needs neutral ink and a visible separator', ()
   assert.deepEqual(suggestOutlinedRow(withoutSeparators, 'normal', examples, white), [null,null,null]);
 });
 
+test('a white eight with a faint loop is recovered only in requested blank slots', () => {
+  const source = mask([9, 9, 9]);
+  const samples = trainOutlinedRow(source, 'normal', [8, 8, 8]);
+  const pixels = [...samples[0].pixels];
+  pixels[pixels.findIndex((value, index) => value && index >= 22)] = 0;
+  const examples = [...samples, {level:9, pixels}];
+  const outline = {...source, white:Uint8Array.from(source.white, (value, i) => value || source.gold[i])};
+  const glyph = goldLoops(true, true, {ink:[235,235,235,255]});
+  for (const x of [15, 16]) glyph.data.set([128,128,128,255], (9 * glyph.width + x) * 4);
+  const check = {whiteDigits:true, crop:() => glyph, uncertain:() => {}};
+  assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, check), [null, null, null]);
+  assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, {...check, blankSlots:[true,false,true]}), [8, null, 8]);
+});
+
 test('faint yellow strokes can recover a clear normal seven with separators', () => {
   const levels = [7, 7, 7];
   const source = mask(levels);

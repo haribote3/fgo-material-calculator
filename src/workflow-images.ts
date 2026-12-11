@@ -596,13 +596,18 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
       const examples = fallbackSkillTemplates('normal');
       const white = suggestOutlinedRow(outline, 'normal', examples, {
         crop: digitCrop, whiteDigits: true, uncertain: () => {},
+        blankSlots: detected.map(entry => !observed(entry)),
       });
       for (const [i, value] of white.entries()) {
         if (value !== null && !observed(detected[i])) detected[i] = {value, candidates:null};
       }
       if (faintOutline && detected.some(entry => !observed(entry))) {
+        // Only recheck a faint seven if this card already has a seven and no competing readings.
+        const anchoredSeven = detected.some(entry => entry.value === 7) &&
+          detected.every(entry => entry.value === 7 || !observed(entry));
         const faint = suggestOutlinedRow(faintOutline(), 'normal', examples, {
           crop: digitCrop, faintSeven: true, uncertain: () => {},
+          blankSlots: anchoredSeven ? detected.map(entry => !observed(entry)) : undefined,
         });
         for (const [i, value] of faint.entries()) {
           if (value !== null && !observed(detected[i])) detected[i] = {value, candidates:null};
