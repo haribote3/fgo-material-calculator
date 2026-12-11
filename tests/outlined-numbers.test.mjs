@@ -42,15 +42,16 @@ test('right-aligned mixed-width slots can be learned and matched despite small s
   assert.throws(() => validateOutlinePack(pack, 'append'), /画面種別/);
 });
 
-function goldLoops(upper, lower) {
+function goldLoops(upper, lower, {smallUpper = false, ink = [241, 217, 91, 255]} = {}) {
   const width = 33, height = 39;
   const data = new Uint8ClampedArray(width * height * 4);
   for (const [present, y] of [[upper, 9], [lower, 22]]) {
     if (!present) continue;
-    for (let dy = 0; dy < 10; dy++) for (let dx = 0; dx < 11; dx++) {
-      if (dy === 0 || dy === 9 || dx === 0 || dx === 10) {
+    const loopWidth = y === 9 && smallUpper ? 6 : 11;
+    for (let dy = 0; dy < 10; dy++) for (let dx = 0; dx < loopWidth; dx++) {
+      if (dy === 0 || dy === 9 || dx === 0 || dx === loopWidth - 1) {
         const start = ((y + dy) * width + 11 + dx) * 4;
-        data.set([241, 217, 91, 255], start);
+        data.set(ink, start);
       }
     }
   }
@@ -91,11 +92,18 @@ test('append checks a resolved eight for a lower loop and withholds conflicting 
     uncertain:(slot, candidates) => uncertain.push([slot, candidates]),
   };
   assert.deepEqual(suggestOutlinedRow(source, layout, examples, check), [0, 0, 0, 6, 0]);
+  const faintLowerLoop = goldLoops(false, true, {ink:[180, 160, 127, 255]});
+  assert.deepEqual(suggestOutlinedRow(source, layout, examples, {...check, crop:() => faintLowerLoop}), [0, 0, 0, 6, 0]);
   assert.deepEqual(suggestOutlinedRow(source, layout, examples, {...check, crop:() => twoLoops}), labels);
   assert.deepEqual(uncertain, []);
 
   const crops = [lowerLoop, lowerLoop, twoLoops];
   assert.deepEqual(suggestOutlinedRow(source, layout, examples, {...check, crop:() => crops.shift()}), [0, 0, 0, null, 0]);
+  assert.deepEqual(uncertain, [[3, [8, 6]]]);
+
+  const smallUpperLoop = goldLoops(true, true, {smallUpper:true});
+  uncertain.length = 0;
+  assert.deepEqual(suggestOutlinedRow(source, layout, examples, {...check, crop:() => smallUpperLoop}), [0, 0, 0, null, 0]);
   assert.deepEqual(uncertain, [[3, [8, 6]]]);
 });
 

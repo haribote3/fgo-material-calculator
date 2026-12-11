@@ -268,6 +268,16 @@ function skillDigitLoops({data, width, height}: ImageData, contrast: number, whi
 
 const measureSkillDigit = (glyph: ImageData) => [32, 47, 60].map(contrast => skillDigitLoops(glyph, contrast));
 
+function hasOnlyLowerSkillLoop(holes: ReturnType<typeof skillDigitLoops>) {
+  return holes.length === 1 && holes[0].y >= .59 && holes[0].area >= 25;
+}
+
+function hasSmallUpperSkillLoop(holes: ReturnType<typeof skillDigitLoops>) {
+  const [upper, lower] = holes;
+  return holes.length === 2 && upper.y <= .48 && lower.y >= .59 &&
+    lower.area >= 25 && upper.area <= .52 * lower.area;
+}
+
 function readSkillDigitShape(measurements: ReturnType<typeof measureSkillDigit>, first: SkillLevel, minArea = 10) {
   // Require the hole pattern to survive different color thresholds. An 8 has a
   // second enclosed area, while 6 and 9 have one in opposite halves of the glyph.
@@ -530,13 +540,17 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
       const margin = rankedDistance(6, x, y) - rankedDistance(8, x, y);
       if (margin > .20) continue;
 
-      // A clear 6 has a single lower loop at every color threshold.
-      // Check nearby crops before overriding a resolved template match.
-      const lowerLoopVotes = [0, -.75, .75].filter(dx =>
-        measureSkillDigit(check.crop(x + dx, y)).every(holes =>
-          holes.length === 1 && holes[0].y >= .59 && holes[0].area >= 25)).length;
-      if (margin <= .11 && lowerLoopVotes === 3) read[slot] = 6;
-      else if (lowerLoopVotes >= 2) {
+      const crops = [0, -.75, .75].map(dx => measureSkillDigit(check.crop(x + dx, y)));
+      const lowerLoopVotes = crops.filter(loops => loops.every(hasOnlyLowerSkillLoop)).length;
+      // Compression can erase a loop at the strongest threshold. Require both
+      // other thresholds to agree in all crops before accepting a faint six.
+      const faintSix = margin <= .11 && crops.every(([soft, medium, strong]) =>
+        hasOnlyLowerSkillLoop(soft) && hasOnlyLowerSkillLoop(medium) && strong.length === 0);
+      // Resampling can close the top of a six. A small second loop warrants review.
+      const possibleClosedSix = margin <= .11 && crops.filter(([soft, medium]) =>
+        hasSmallUpperSkillLoop(soft) && hasSmallUpperSkillLoop(medium)).length >= 2;
+      if (margin <= .11 && (lowerLoopVotes === 3 || faintSix)) read[slot] = 6;
+      else if (lowerLoopVotes >= 2 || possibleClosedSix) {
         read[slot] = null;
         check.uncertain(slot, [8, 6]);
       }
