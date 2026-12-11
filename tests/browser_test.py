@@ -1619,9 +1619,11 @@ try:
                 if (file.name==='approve-stock.png') capture.rows.forEach(row => {
                     Object.assign(row,{code:'701',count:null,countCandidate:0});
                 });
-                if (file.name==='check-candidates.png') {
+                if (file.name==='check-candidates.png' || file.name==='calculate-candidates.png') {
                     capture.rows.length=1;
-                    Object.assign(capture.rows[0],{code:'',suggestedCode:undefined,candidateIds:['268','140'],
+                    const calculator=file.name==='calculate-candidates.png';
+                    Object.assign(capture.rows[0],{code:calculator?'268':'',suggestedCode:undefined,
+                        exactReference:calculator,candidateIds:['268','140'],
                         values:[4,null,9],readLevels:[4,null,9],levelCandidates:[null,[6,8],null]});
                 }
                 return capture;
@@ -1642,6 +1644,24 @@ try:
         expect(quick.locator('#reviewTable .flag')).to_have_text('確認済み')
         expect(quick.locator('#reviewTable td').nth(1)).to_have_text('0')
         expect(approve).to_have_count(0)
+
+        quick.locator('a[data-view="import"]').click()
+        quick.locator('#screenshots').set_input_files({**synthetic,'name':'calculate-candidates.png'})
+        expect(quick.locator('#intakeSummary')).to_have_text('読み取り完了 2枚')
+        quick.locator('#openReview').click()
+        quick.locator('#quickCalculate').click()
+        expect(quick.locator('#calculationStatus')).to_contain_text('計算できた枠は 2 / 3 枠です')
+        expect(quick.locator('#calculationStatus')).to_contain_text('確認待ちの通常スキル1枠は集計外です')
+        expect(quick.locator('#resultData')).to_contain_text('必要QP 700')
+        quick.locator('a[data-view="review"]').click()
+        quick.locator('#reviewTabs button[data-kind="normal"]').click()
+        quick.locator('#reviewTable .table-row-button').first.click()
+        editor=quick.locator('#rowEditor')
+        editor.get_by_label('通常スキル 2',exact=True).select_option('6')
+        editor.get_by_role('button',name='この内容で確定').click()
+        quick.locator('#quickCalculate').click()
+        expect(quick.locator('#resultData')).to_contain_text('必要QP 1,100')
+        expect(quick.locator('#calculationStatus')).to_have_text('')
 
         quick.goto(origin+'/dist/verification.html')
         quick.locator('#auditScreenshots').set_input_files({**synthetic,'name':'check-candidates.png'})

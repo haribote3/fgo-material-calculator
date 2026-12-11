@@ -31,6 +31,7 @@ export type Reading = {
   numberOptions?: Glyph[][];
   enlargedNumberOptions?: Glyph[][];
   countCandidate?: number;
+  recoveredCount?: boolean;
   iconPreview?: string;
   numberPreview?: string;
   namePreview?: string;
@@ -499,6 +500,27 @@ function sharedStockCandidate(original: Glyph[][], enlarged: Glyph[][], pack: Te
   if (resized.has(value)) return {value, glyphs};
 }
 
+function recoverStockCandidate(crops: Glyph[][][]) {
+  const templates = fillMissingCountTemplates(emptyTemplates());
+  let best: {value: number; glyphs: Glyph[]; score: number} | undefined;
+  let agreeingCrops = 0;
+  for (const options of crops) {
+    let agrees = false;
+    for (const glyphs of options) {
+      const {candidate, matches} = recognizeCount(glyphs, templates);
+      if (candidate === null || matches.some(match => match.shapeMismatch || match.score > .28 || match.gap < .008))
+        continue;
+      if (best && candidate !== best.value) return;
+      agrees = true;
+      const score = Math.max(...matches.map(match => match.score));
+      if (!best || score < best.score) best = {value: candidate, glyphs, score};
+    }
+    if (agrees) agreeingCrops++;
+  }
+  // Thresholds within a single crop can agree on the same split digit.
+  if (best && agreeingCrops >= 2) return {value: best.value, glyphs: best.glyphs};
+}
+
 type SkillDigitMode = 'verification' | 'calculator';
 
 export function suggestReading(row: Reading, pack: Learning, partialAtlas = false,
@@ -512,8 +534,8 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
       if (candidate)
         row.materialCandidateIds = [...new Set([...(row.materialCandidateIds ?? []), candidate])].slice(0, 3);
     }
-    // A correction on another card should only fill gaps in this card.
-    if (row.count !== null) return;
+    // Keep a recovered candidate provisional when a different card is corrected.
+    if (row.count !== null || row.recoveredCount) return;
     const templates = pack.counts;
     if (templates.templates.length && templateCoverage(templates).length) {
       // A few new glyphs must not replace the known-good baseline for other numbers.
@@ -731,7 +753,21 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
           reading.numberOptions.unshift(reading.glyphs);
         } catch { /* The adaptive crop still gets a chance to read the number. */ }
         reading.glyphs ??= reading.numberOptions[0];
-
+        suggestReading(reading, pack);
+        if (reading.count === null && reading.countCandidate === undefined) {
+          // A different scale can rejoin a digit split by thresholding in the original crop.
+          const retries = [48, 80, 96].map(height => {
+            const scaled = crop(bitmap, source, Math.max(1, Math.round(source.w * height / source.h)), height);
+            return numberGlyphAlternatives(scaled.getContext('2d')!.getImageData(0, 0, scaled.width, scaled.height));
+          });
+          const recovered = recoverStockCandidate([reading.numberOptions, reading.enlargedNumberOptions ?? [], ...retries]);
+          if (recovered) {
+            // Keep the recovered value provisional until the user confirms it.
+            reading.recoveredCount = true;
+            reading.countCandidate = recovered.value;
+            reading.glyphs = recovered.glyphs;
+          }
+        }
       } else {
         const feature = (rect: Rect) => localImageFeature(crop(ctx.canvas, rect));
         const portrait: PortraitFeatures = {centered: feature(portraitRegion(card)), legacy: feature(regions.portrait)};
@@ -770,7 +806,6 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
           return glyph.getImageData(0, 0, 33, 39);
         }, digitMode, digitMode && screen === 'normal' ? () => outlinedPixels(pixels, w, h, true) : undefined);
       }
-      if (reading.screen === 'items') suggestReading(reading, pack);
       capture.rows.push(reading);
     }
     capture.message = capture.rows.length ? `${capture.rows.length}件の候補` : 'カードを検出できませんでした。画像を見ながら手入力できます。';

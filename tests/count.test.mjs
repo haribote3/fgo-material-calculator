@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DIGIT_W,DIGIT_H,parseCount,extractCountGlyphs,trainCount,mergeTemplates,emptyTemplates,validateTemplates,templateCoverage,recognizeCount,validateStockPatch} from '../dist/count-core.js';
-import {emptyLearning,learnRow} from '../dist/workflow-images.js';
+import {emptyLearning,learnRow,suggestReading} from '../dist/workflow-images.js';
 const patterns={
   0:['01110','11011','10001','10001','10001','11011','01110'],
   1:['010','110','010','010','010','010','111'],
@@ -50,6 +50,19 @@ test('a verified stock count learns from a crop with the correct digits and comm
   const alternative=extractCountGlyphs(synthetic('1,234'));
   learnRow({screen:'items',sha:hash,count:1234,glyphs:preferred,numberOptions:[preferred,alternative]},learning);
   assert.equal(learning.counts.templates.map(t=>t.char).join(''),'1,234');
+});
+test('background reading keeps a recovered count provisional',()=>{
+  const learning=emptyLearning();
+  learning.counts=pack();
+  const glyphs=extractCountGlyphs(synthetic('90,172'));
+  const row={screen:'items',code:'1',icon:{},count:null,countCandidate:90172,
+    recoveredCount:true,numberOptions:[glyphs,glyphs]};
+  suggestReading(row,learning);
+  assert.equal(row.count,null);
+  assert.equal(row.countCandidate,90172);
+  const unrestricted={...row,recoveredCount:false};
+  suggestReading(unrestricted,learning);
+  assert.equal(unrestricted.count,90172);
 });
 test('same templates merge without duplication and never retain arbitrary metadata',()=>{
   const p=pack(),q=mergeTemplates(p,p.templates);assert.equal(p.templates.length,q.templates.length);

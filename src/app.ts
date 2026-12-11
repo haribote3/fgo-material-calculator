@@ -755,7 +755,7 @@ function pendingSkillCandidates(rows: Reading[], levels: (number | null)[]) {
 }
 
 function blocksSkillCalculation(mode: SkillMode, candidates: readonly number[] | null | undefined) {
-  return candidates?.length === 2 && candidates.includes(8) && candidates.includes(mode === 'append' ? 6 : 9);
+  return candidates?.includes(8) && (candidates.includes(6) || (mode === 'normal' && candidates.includes(9)));
 }
 
 function reviewEntries(kind: ReviewKind, rows: Reading[]) {
@@ -1290,7 +1290,7 @@ async function runCalculation(fromReview = false) {
       response.issues.length && !response.computedSlots ? '計算結果を表示できません。対象の強化データを確認してください。' :
         response.issues.length ? `計算できた枠は ${response.computedSlots} / ${response.requestedSlots} 枠です。合計は計算済みの枠の分です。` : '',
       skippedServants ? `名前が未確定のサーヴァントカード${skippedServants}件は集計外です。` : '',
-      pendingSlots.normal ? `Lv.8・9の確認待ちの通常スキル${pendingSlots.normal}枠は集計外です。` : '',
+      pendingSlots.normal ? `レベルの確認待ちの通常スキル${pendingSlots.normal}枠は集計外です。` : '',
       pendingSlots.append ? `Lv.6・8の確認待ちのアペンド${pendingSlots.append}枠は集計外です。` : '',
       missingItems ? `素材名が未確定の行${missingItems}件は所持数に反映していません。` : '',
       conflicts ? `画像間で所持数が食い違う素材${conflicts}件は、保存値がある場合のみ所持数に反映しています。` : '',
