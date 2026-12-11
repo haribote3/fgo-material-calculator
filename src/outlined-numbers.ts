@@ -633,10 +633,22 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     for (const [slot, level] of read.entries()) {
       if (level !== 8) continue;
       const x = positions[slot];
-      const margin = rankedDistance(6, x, y) - rankedDistance(8, x, y);
-      if (margin > .20) continue;
+      const distance = rankedDistance(8, x, y);
+      const margin = rankedDistance(6, x, y) - distance;
+      const closeFive = byLevel.has(5) && rankedDistance(5, x, y) <= distance + .035 && [-.75, .75].some(dx => {
+        const shifted = x + dx, five = rankedDistance(5, shifted, y);
+        return five <= .47 && five + .07 <= rankedDistance(8, shifted, y);
+      });
+      if (margin > .20 && !closeFive) continue;
 
       const crops = [0, -.75, .75].map(dx => measureSkillDigit(check.crop(x + dx, y)));
+      // If a nearby crop favors five and the source shows no loops, preserve both choices.
+      if (closeFive && crops.every(measurements => measurements.every(holes => !holes.length))) {
+        read[slot] = null;
+        check.uncertain(slot, [8, 5]);
+        continue;
+      }
+      if (margin > .20) continue;
       const lowerLoopVotes = crops.filter(loops => loops.every(hasOnlyLowerSkillLoop)).length;
       // Compression can erase a loop at the strongest threshold. Require both
       // other thresholds to agree in all crops before accepting a faint six.
