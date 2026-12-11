@@ -500,7 +500,7 @@ function sharedStockCandidate(original: Glyph[][], enlarged: Glyph[][], pack: Te
 }
 
 export function suggestReading(row: Reading, pack: Learning, partialAtlas = false,
-  digitCrop?: (x: number, y: number) => ImageData, recheckSkillDigits = false) {
+  digitCrop?: (x: number, y: number) => ImageData, recheckSkillDigits = false, faintOutline?: () => Outline) {
   if (row.verified)
     return;
   if (row.screen === 'items' && row.icon) {
@@ -589,11 +589,20 @@ export function suggestReading(row: Reading, pack: Learning, partialAtlas = fals
       }
     }
     if (recheckSkillDigits && digitCrop && row.screen === 'normal' && detected.some(entry => !observed(entry))) {
-      const white = suggestOutlinedRow(outline, 'normal', fallbackSkillTemplates('normal'), {
+      const examples = fallbackSkillTemplates('normal');
+      const white = suggestOutlinedRow(outline, 'normal', examples, {
         crop: digitCrop, whiteDigits: true, uncertain: () => {},
       });
       for (const [i, value] of white.entries()) {
         if (value !== null && !observed(detected[i])) detected[i] = {value, candidates:null};
+      }
+      if (faintOutline && detected.some(entry => !observed(entry))) {
+        const faint = suggestOutlinedRow(faintOutline(), 'normal', examples, {
+          crop: digitCrop, faintSeven: true, uncertain: () => {},
+        });
+        for (const [i, value] of faint.entries()) {
+          if (value !== null && !observed(detected[i])) detected[i] = {value, candidates:null};
+        }
       }
     }
     if (digitCrop) row.levelCandidates = detected.map(entry => entry.candidates);
@@ -715,8 +724,9 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
         portrait.alignedRegions = alignedPortraitRegions(card, screen === 'normal').map(feature);
         const {w, h} = CONFIG[screen];
         const cardContext = crop(ctx.canvas, card, w, h).getContext('2d')!;
+        const pixels = cardContext.getImageData(0, 0, w, h).data;
         reading = {...entry, screen, portrait, values: Array(slotCount[skillMode(screen)]).fill(null),
-          outline: outlinedPixels(cardContext.getImageData(0, 0, w, h).data, w, h)};
+          outline: outlinedPixels(pixels, w, h)};
         if (showLevelPreview) {
           const levels = screen === 'normal' ? regions.skills : {...regions.skills, x: card.x + 5, w: card.w - 10};
           reading.portraitPreview = crop(ctx.canvas, {...card, h: Math.round(card.h * .63)}).toDataURL('image/jpeg', .8);
@@ -727,7 +737,8 @@ export async function inspectScreenshot(file: File, sha: string, pack: Learning,
             y: card.y + (y - 7) * card.h / h, w: 11 * card.w / w, h: 13 * card.h / h});
           const glyph = crop(bitmap, source, 33, 39).getContext('2d')!;
           return glyph.getImageData(0, 0, 33, 39);
-        }, recheckSkillDigits);
+        }, recheckSkillDigits,
+        recheckSkillDigits && screen === 'normal' ? () => outlinedPixels(pixels, w, h, true) : undefined);
       }
       if (reading.screen === 'items') suggestReading(reading, pack);
       capture.rows.push(reading);

@@ -19,6 +19,8 @@ function mask(levels, dx = 0, dy = 0, mode = 'normal') {
     const level = levels[i], advance = pitch + (level === 10 ? 9 : 0);
     for (let yy = -4; yy <= 4; yy++) for (let xx = -14; xx <= 4; xx++) {
       if (level === 0 && Math.abs(yy) < 2 && Math.abs(xx) < 4) mark(white, x + xx, y + yy);
+      if (level === 7 && (yy <= -3 && Math.abs(xx) <= 4 || Math.abs(xx + yy / 2) <= 1))
+        mark(gold, x + xx, y + yy);
       if (level === 9 && Math.abs(xx) < 5 && (yy < -2 || yy > 2 || xx > 2)) mark(gold, x + xx, y + yy);
       if (level === 10 && ((xx >= -12 && xx <= -10) || (Math.abs(xx) < 5 && (Math.abs(xx) > 2 || Math.abs(yy) > 2)))) {
         mark(white, x + xx, y + yy);
@@ -132,6 +134,21 @@ test('the white normal skill pass needs neutral ink and a visible separator', ()
   assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, white), levels);
   assert.deepEqual(suggestOutlinedRow(outline, 'normal', examples, yellow), [null,null,null]);
   assert.deepEqual(suggestOutlinedRow(withoutSeparators, 'normal', examples, white), [null,null,null]);
+});
+
+test('faint yellow strokes can recover a clear normal seven with separators', () => {
+  const levels = [7, 7, 7];
+  const source = mask(levels);
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < source.white.length; i++) {
+    if (source.white[i]) rgba.set([230,230,230,255], 4 * i);
+    if (source.gold[i]) rgba.set([175,148,132,255], 4 * i);
+  }
+  const examples = [...trainOutlinedRow(source, 'normal', levels),
+    ...trainOutlinedRow(mask([9, 9, 9]), 'normal', [9, 9, 9])];
+  const faint = {faintSeven:true, crop:() => assert.fail('The seven uses the outlined strokes'), uncertain:() => {}};
+  assert.deepEqual(suggestOutlinedRow(outlinedPixels(rgba, width, height), 'normal', examples, faint), [null,null,null]);
+  assert.deepEqual(suggestOutlinedRow(outlinedPixels(rgba, width, height, true), 'normal', examples, faint), levels);
 });
 
 test('only bright strokes with a dark outline contribute to the mask', () => {

@@ -15,21 +15,23 @@ export type SkillDigitCheck = {
   fallbackExamples?: OutlineExample[];
   recheck?: boolean;
   whiteDigits?: boolean;
+  faintSeven?: boolean;
   locate?: (positions: readonly number[], y: number) => void;
 };
 const closeNormalLevels: Partial<Record<SkillLevel, readonly SkillLevel[]>> = {5: [6], 6: [5, 8], 8: [6, 9], 9: [8]};
 const normalRecheckOffsets = [[0, 0], [-.75, 0], [.75, 0], [0, -.75], [0, .75]] as const;
 type Strip = { width: number; height: number; pixels: number[] };
 
-export function outlinedPixels(rgba: Uint8ClampedArray, width: number, height: number): Outline {
+export function outlinedPixels(rgba: Uint8ClampedArray, width: number, height: number, faintYellow = false): Outline {
   const values = new Uint8Array(width * height);
   for (let i = 0; i < values.length; i++) {
     values[i] = Math.round(.35 * rgba[i * 4] + .45 * rgba[i * 4 + 1] + .20 * rgba[i * 4 + 2]);
   }
   const white = new Uint8Array(values.length), gold = new Uint8Array(values.length);
+  const [minRed, minGreen, minChroma] = faintYellow ? [130, 110, 35] : [149, 129, 55];
   for (let y = 4; y < height - 4; y++) for (let x = 4; x < width - 4; x++) {
     const i = y * width + x, r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
-    const yellow = r >= 149 && g >= 129 && r - b >= 55 && Math.abs(r - g) < 78;
+    const yellow = r >= minRed && g >= minGreen && r - b >= minChroma && Math.abs(r - g) < 78;
     const pale = Math.min(r, g, b) >= 135 && Math.max(r, g, b) - Math.min(r, g, b) < 63;
     if (!yellow && !pale) continue;
     let evidence = 0;
@@ -398,16 +400,22 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     if (!best || total.cost < best.cost) best = total;
   }
   const goldLevels = known.filter((level) => level > 0 && level < 10);
-  if (whiteDigits && check) {
+  if ((whiteDigits || (layout === 'normal' && check?.faintSeven)) && check) {
     const {levels, positions, distances, y} = best!;
     return levels.map((level, i) => {
-      if (level === 0 || level === 10 || distances[i] > .43) return null;
+      if (check.faintSeven) {
+        if (level !== 7 || distances[i] > .45) return null;
+      } else if (level === 0 || level === 10 || distances[i] > .43) return null;
       const x = positions[i];
-      // A white numeral still needs a separator in the expected skill row.
+      // A recovered numeral still needs a separator in the expected skill row.
       const left = i > 0 ? slash(outline, x - profile.pitch / 2, y) : 0;
       const right = i + 1 < levels.length ? slash(outline, positions[i + 1] - profile.pitch / 2 -
         (levels[i + 1] === 10 ? profile.extra : 0), y) : 0;
       if (Math.max(left, right) < 3 / 7) return null;
+      if (check.faintSeven) {
+        // A faint stroke may be portrait art. Require a clear lead for 7.
+        return known.every(rival => rival === level || rankedDistance(rival, x, y) - distances[i] >= .14) ? level : null;
+      }
       const glyph = check.crop(x, y);
       if (!hasWhiteDigitInk(glyph)) return null;
       const closeRival = goldLevels.some(rival => rival !== level && rankedDistance(rival, x, y) - distances[i] < .055);
@@ -500,7 +508,14 @@ export function suggestOutlinedRow(source: Outline, layout: SkillLayout, example
     const candidates = [level, rival];
     const shape = readSkillDigitShape(measurements ?? measureSkillDigit(check.crop(x, y)), level);
     if (shape !== undefined && candidates.includes(shape)) read[slot] = shape;
-    else {
+    else if (recheckNormal && level === 8 && rival === 6 && measurements &&
+        readSkillDigitShape(measurements, 6, 25) === 6 && [-.75, .75].some(dx => {
+          const shifted = x + dx;
+          return rankedDistance(6, shifted, y) + .055 <= rankedDistance(8, shifted, y) &&
+            readSkillDigitShape(measureSkillDigit(check.crop(shifted, y)), 6, 25) === 6;
+        })) {
+      read[slot] = 6;
+    } else {
       read[slot] = null;
       check.uncertain(slot, candidates);
     }
